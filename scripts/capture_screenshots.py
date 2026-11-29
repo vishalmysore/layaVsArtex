@@ -50,6 +50,7 @@ with sync_playwright() as p:
         args=["--enable-unsafe-webgpu", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"])
     page = ctx.pages[0] if ctx.pages else ctx.new_page()
     page.on("pageerror", lambda e: print("PAGE ERROR:", e))
+    page.context.new_cdp_session(page).send("Network.clearBrowserCache")  # Pages sends max-age=600: never shoot a stale build
     page.goto(BASE + "index.html")
     page.wait_for_function("() => window.__lva && window.__lva.ready && !document.getElementById('loadBtn').disabled", polling=500, timeout=120_000)
     page.wait_for_timeout(800)
@@ -62,6 +63,7 @@ with sync_playwright() as p:
             page.click("#s2LoadBtn")
             page.wait_for_function("() => document.getElementById('s2LoadBtn').textContent === 'Loaded'", polling=2000, timeout=1_800_000)
     shot(page, "01-overview")
+    page.add_style_tag(content=".top { position: static !important; }")  # the sticky header would cover element shots
 
     replay(page, "artex-chain")
     shot(page, "02-artex-race", ".race")
@@ -93,13 +95,15 @@ with sync_playwright() as p:
     shot(page, "13-office-held", ".dcard.sel")
     page.evaluate("""() => { const r = window.__lva.S.replay.results.find((x) => x.s2 && x.s2.validation && !x.s2.validation.ok && x.decision.target === 'sp:ci-deploy'); if (r) { window.__lva.selectResult(r); r.el.scrollIntoView({ block: 'nearest' }); } }""")
     page.wait_for_timeout(400)
+    page.evaluate("""() => { const h = [...document.querySelectorAll('#detail h4')].find((x) => x.textContent.startsWith('Laya')); const tab = document.querySelector('.tab[data-tab=detail]'); tab.scrollTop = h.offsetTop - tab.offsetTop - 8; }""")
+    page.wait_for_timeout(300)
     shot(page, "13b-s2-rejected", ".tabs")
 
     page.click("#scoreBtn")
     page.wait_for_function("() => document.querySelector('#scoreOut table')", polling=500, timeout=900_000)
     shot(page, "14-scorecard", ".score")
 
-    page.click("text=Invented evidence")
+    page.click('#schemaPresets button:has-text("Invented evidence")')
     shot(page, "15-schema", ".schema")
     page.evaluate("() => window.scrollTo(0, 0)")
     page.wait_for_timeout(300)

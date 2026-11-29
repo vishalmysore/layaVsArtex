@@ -354,7 +354,7 @@ async function renderScore() {
 // ------------------------------------------------------------------ schema playground
 const SAMPLE = {
   decision: "ISOLATE_SERVICE_PRINCIPAL", target: "sp:app-billing-sync", confidence: 0.91,
-  evidence: [{ signal: "signin_from_new_address", refs: ["e3"] }, { signal: "vault_read", refs: ["e5"] }],
+  evidence: [{ signal: "signin_from_new_address", refs: ["e3"] }, { signal: "vault_read", refs: ["e6"] }],
   mitre: ["T1078.004", "T1555.006"], reversible: true, requires_human: false,
 };
 const PRESETS = {
