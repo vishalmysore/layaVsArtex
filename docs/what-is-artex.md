@@ -6,9 +6,7 @@
 
 ## Part 1: What is ARTEX?
 
-ARTEX is an open-source "AI autonomous penetration testing system". It was published on GitHub in July 2026 with a Chinese-language interface. The original developer removed the code in October 2026, but forks kept circulating. In November 2026 the China-based company ThreatBook claimed ownership and began selling commercial access as "ARTEX Pro".
-
-Microsoft reports that several state-backed and financially motivated groups have folded it into their tooling, including Storm-0940, Onyx Sleet, Pearl Sleet, Crystal Typhoon and Salt Typhoon.
+ARTEX is an open-source AI penetration-testing framework: a team of AI agents that can take an attack from reconnaissance to privileged access with little or no human involvement. For the full background, read Microsoft's write-up: [What defenders need to know about ARTEX](https://www.microsoft.com/en-us/security/blog/2026/11/25/what-defenders-need-to-know-artex-agentic-ai-framework-threat-actors-abuse/).
 
 ### How it is built
 
