@@ -19,7 +19,7 @@ window.__lva = { S, MD };
 // ------------------------------------------------------------------ settings
 function settings() {
   const a = $("analyst").value;
-  return { ...RUN_DEFAULTS, tau: Number($("tau").value), analystDelay: a === "none" ? null : Number(a), useS2: $("useS2").checked };
+  return { ...RUN_DEFAULTS, tau: Number($("tau").value) > 1 ? 1.01 : Number($("tau").value) /* last slider stop = never */, analystDelay: a === "none" ? null : Number(a), useS2: $("useS2").checked };
 }
 
 // ------------------------------------------------------------------ models
@@ -399,6 +399,8 @@ async function boot() {
   $("scenarios").innerHTML = SCENARIOS.map((s) => `<button class="scn" data-id="${s.id}"><b>${esc(s.title)}</b><span>${esc(s.blurb)}</span></button>`).join("");
   document.querySelectorAll(".scn").forEach((b) => (b.onclick = () => pickScenario(b.dataset.id)));
   $("tau").oninput = () => ($("tauOut").textContent = Number($("tau").value) > 1 ? "never" : Number($("tau").value).toFixed(2));
+  // settings apply to the next replay, so clear the finished one: otherwise the clocks still show the old settings
+  for (const id of ["tau", "analyst", "useS2"]) $(id).addEventListener("change", () => { if (!S.running) reset(); });
   $("playBtn").onclick = play; $("stepBtn").onclick = stepOnce; $("resetBtn").onclick = reset;
   $("scoreBtn").onclick = renderScore;
   document.querySelectorAll("#tabbar button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
