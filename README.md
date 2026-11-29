@@ -4,6 +4,10 @@
 
 Live demo: https://vishalmysore.github.io/layaVsArtex/ · Article: [docs/article.md](docs/article.md)
 
+> **Disclaimer.** This is an educational project and a research demo, not a security product. It runs on synthetic data only, contains no attack tooling, is not connected to any real tenant, and is not affiliated with or endorsed by Microsoft or ConvAI Innovations. Do not use it to make real security decisions.
+>
+> **About the model.** The decision model here is Laya, a 421M-parameter typed-decision encoder built by [ConvAI Innovations](https://huggingface.co/convaiinnovations/laya-typed-decisions) ([source](https://github.com/NandhaKishorM/laya), Apache-2.0), on top of ModernBERT-large by Answer.AI and LightOn. I use it because it is small enough to run in a browser tab. Nothing in the design depends on that size: the same loop works with a bigger decision model, such as a larger encoder fine-tuned on security triage or a larger LLM constrained to the same schema, and a bigger model would most likely give sharper, better-calibrated confidence. The validator, the closed action set and the reversibility rules stay the same whichever model sits in the middle.
+
 In November 2026 Microsoft described how state-backed and criminal groups use ARTEX, an open-source agentic penetration-testing framework: a planner agent reads a knowledge graph of assets and findings and hands short "intents" to worker agents, the workers act and write what they found back to the graph, and every write wakes the planner again. It adds no new techniques. It is dangerous because it is fast and never stops adapting: password spray peaking at about 2,900 failures a minute, privileged access in under three hours, a leaked client secret turned into Key Vault reads in five minutes.
 
 This project runs the same loop for the defender, in the browser, on synthetic logs:

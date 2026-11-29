@@ -6,6 +6,10 @@ Live demo: https://vishalmysore.github.io/layaVsArtex/ · Code: https://github.c
 
 ![The demo at a glance](https://raw.githubusercontent.com/vishalmysore/layaVsArtex/main/docs/images/01-overview.png)
 
+> **Disclaimer.** This is an educational project and a research demo, not a security product. It runs on synthetic data only, contains no attack tooling, is not connected to any real tenant, and is not affiliated with or endorsed by Microsoft or ConvAI Innovations. Do not use it to make real security decisions.
+>
+> **About the model.** The decision model here is Laya, a 421M-parameter typed-decision encoder built by [ConvAI Innovations](https://huggingface.co/convaiinnovations/laya-typed-decisions) ([source](https://github.com/NandhaKishorM/laya), Apache-2.0), on top of ModernBERT-large by Answer.AI and LightOn. I use it because it is small enough to run in a browser tab. Nothing in the design depends on that size: the same loop works with a bigger decision model, such as a larger encoder fine-tuned on security triage or a larger LLM constrained to the same schema, and a bigger model would most likely give sharper, better-calibrated confidence. The validator, the closed action set and the reversibility rules stay the same whichever model sits in the middle.
+
 ## The problem
 
 In late November 2026 Microsoft published a write-up on ARTEX, an open-source "AI penetration testing" framework that state-backed and criminal groups now use in real intrusions. ARTEX brings no new attack technique. What makes it dangerous is how it is organised:
@@ -41,7 +45,7 @@ The rules around it are what make it trustworthy:
 
 ## How the demo works
 
-Everything runs in the browser tab. The model that makes the decisions is **Laya**, a 421M-parameter typed-decision encoder (ModernBERT-large based, by ConvAI Innovations) running through ONNX Runtime Web on WebGPU. It does not write text. It answers typed questions: a choice among options, or a yes/no. For each intent it is asked two:
+Everything runs in the browser tab. The model that makes the decisions is **Laya**, a 421M-parameter typed-decision encoder built by ConvAI Innovations on ModernBERT-large running through ONNX Runtime Web on WebGPU. It does not write text. It answers typed questions: a choice among options, or a yes/no. For each intent it is asked two:
 
 - **Which response should the security team take?** A choice among the allowed actions for that kind of target, each described by the evidence that would justify it.
 - **Is an attacker using this target?** A yes/no cross-check. If it disagrees with the chosen action, the decision is held.
@@ -163,7 +167,7 @@ The bottom of the page has a playground. Take a valid decision and remove the ev
 
 - The data is synthetic and the scenarios are small (39 decisions at default settings). The numbers show the mechanism, not production accuracy.
 - The simulated analyst always knows the right answer, which flatters the human-only rows; real triage is slower and noisier.
-- Laya's probabilities are compressed, so the threshold had to be set close to chance. The safety comes from the validator and the gating rules, which is the point, but a model fine-tuned on security decisions would give a more useful confidence.
+- Laya's probabilities are compressed, so the threshold had to be set close to chance. The safety comes from the validator and the gating rules, which is the point, but a bigger decision model than 421M, or one fine-tuned on security decisions, would give a more useful confidence. The 421M size was chosen so the demo runs in a browser, not because the approach needs a small model.
 - The workers' strong and weak rules are hand-written. A real deployment would build them from the detections it already trusts (Entra ID Protection, Defender alerts) rather than from scratch.
 - Nothing is wired to a real tenant. Applying the actions through Microsoft Graph would be the next step, with the same validator in front of it.
 
@@ -173,4 +177,4 @@ Open https://vishalmysore.github.io/layaVsArtex/ and press Play. No download is 
 
 Code, tests and the scripts that recorded the answers and captured these screenshots: https://github.com/vishalmysore/layaVsArtex
 
-*Inspired by Microsoft Threat Intelligence, "What defenders need to know about ARTEX" (Microsoft Security Blog, 25 November 2026). Laya by ConvAI Innovations (Apache-2.0); System 2 via WebLLM. Everything in the demo is synthetic.*
+*Inspired by Microsoft Threat Intelligence, "What defenders need to know about ARTEX" (Microsoft Security Blog, 25 November 2026). Laya typed-decisions model by ConvAI Innovations (Apache-2.0), browser build via layaForWeb; System 2 via WebLLM. Educational project: everything in the demo is synthetic, and it is not affiliated with Microsoft or ConvAI Innovations.*
