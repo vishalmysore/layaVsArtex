@@ -197,7 +197,7 @@ function feedAdd(r) {
   $("feed").prepend(card(r));
   $("feedCount").textContent = `${S.replay.results.length} decisions`;
 }
-function feedUpdate(r) { if (r.el) { const n = card(r); r.el.replaceWith(n); } }
+function feedUpdate(r) { const old = r.el; if (old) { const n = card(r); old.replaceWith(n); } }
 
 function selectResult(r) {
   S.selected = r;
