@@ -1,5 +1,7 @@
 # Attackers Gave Their Agents a Knowledge Graph. So Did We.
 
+![ARTEX vs layaVsArtex](https://raw.githubusercontent.com/vishalmysore/layaVsArtex/main/docs/images/00-hero.png)
+
 *A browser demo of a defensive triage loop where every decision is typed, bounded and backed by evidence. Inspired by Microsoft Threat Intelligence's November 2026 write-up on ARTEX.*
 
 Live demo: https://vishalmysore.github.io/layaVsArtex/ · Code: https://github.com/vishalmysore/layaVsArtex
