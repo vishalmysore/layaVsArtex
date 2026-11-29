@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>layaVsArtex: typed decisions against agentic attackers</title>
+<meta name="description" content="The defender's version of ARTEX's planner/worker/knowledge-graph loop. Every triage call is a typed, evidence-backed decision from a 421M encoder, checked by a schema and gated on reversibility. Runs in your browser on synthetic logs.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101826'/%3E%3Cpath d='M16 5l9 4v7c0 6-4 9.5-9 11-5-1.5-9-5-9-11V9z' fill='none' stroke='%2336d399' stroke-width='2.4'/%3E%3Cpath d='M12 16l3 3 5-6' fill='none' stroke='%2336d399' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<script src="./coi.js"></script>
+<link rel="stylesheet" href="./styles.css">
+<script src="./vendor/cytoscape.min.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path d="M16 5l9 4v7c0 6-4 9.5-9 11-5-1.5-9-5-9-11V9z" fill="none" stroke="var(--good)" stroke-width="2.4"/><path d="M12 16l3 3 5-6" fill="none" stroke="var(--good)" stroke-width="2.4" stroke-linecap="round"/></svg>
+    <div>
+      <h1>layaVsArtex</h1>
+      <p>Attackers gave their agents a knowledge graph. So did we. Every triage call here is a typed decision that shows its evidence.</p>
+    </div>
+  </div>
+  <div class="pill" id="modelPill" role="status"><span class="dot"></span><span id="modelPillText">Starting…</span></div>
+</header>
+
+<main>
+<section class="card intro">
+  <div class="loop">
+    <div class="lstep"><b>Goal</b><span id="goalText"></span></div>
+    <div class="arrow">→</div>
+    <div class="lstep"><b>Planner</b><span>reads the incident graph, issues an intent per changed identity or address</span></div>
+    <div class="arrow">→</div>
+    <div class="lstep"><b>Workers</b><span>count the evidence in the logs (code, not a model)</span></div>
+    <div class="arrow">→</div>
+    <div class="lstep hl"><b>Laya</b><span>picks one action from a closed list + a yes/no cross-check</span></div>
+    <div class="arrow">→</div>
+    <div class="lstep"><b>Gate + validator</b><span>unsure, irreversible or high-impact → System 2 or analyst</span></div>
+    <div class="arrow">↺</div>
+    <div class="lstep"><b>Graph</b><span>decision written back; containment wakes the planner for everything linked</span></div>
+  </div>
+</section>
+
+<section class="card models" id="modelCard">
+  <div class="mrow">
+    <div class="mcol">
+      <h3><span class="sys s1">System 1</span> Laya typed-decision encoder (421M)</h3>
+      <div class="ctl">
+        <label>Build <select id="variant"><option>Reading manifest…</option></select></label>
+        <label>Backend <select id="backend"><option value="auto">Auto</option><option value="wasm">WASM (CPU)</option><option value="webgpu">WebGPU (int4 only)</option></select></label>
+        <button id="loadBtn" class="primary" disabled>Load System 1</button>
+      </div>
+    </div>
+    <div class="mcol">
+      <h3><span class="sys s2">System 2</span> small LLM for held decisions (WebLLM)</h3>
+      <div class="ctl">
+        <label>Model <select id="s2Model"></select></label>
+        <button id="s2LoadBtn">Load System 2</button>
+      </div>
+    </div>
+  </div>
+  <div class="progress" id="progress" hidden><div id="progressBar"></div></div>
+  <p class="status" id="status">Nothing to download to start: until you load a model, the replays use answers recorded from the same models in a browser.</p>
+</section>
+
+<section class="card controls">
+  <div class="scenarios" id="scenarios"></div>
+  <div class="ctlrow">
+    <div class="btns">
+      <button id="playBtn" class="primary">▶ Play</button>
+      <button id="stepBtn">Step</button>
+      <button id="resetBtn">Reset</button>
+      <label>Speed <select id="speed"><option value="900">Slow</option><option value="350" selected>Normal</option><option value="80">Fast</option><option value="0">Instant</option></select></label>
+    </div>
+    <div class="knobs">
+      <label title="Laya acts alone only when p(chosen action) is at least this">Gate τ <input id="tau" type="range" min="0.2" max="1.01" step="0.05" value="0.3"><output id="tauOut">0.30</output></label>
+      <label title="How long a held decision waits for a person">Analyst <select id="analyst"><option value="10">answers in 10 min</option><option value="30" selected>answers in 30 min</option><option value="60">answers in 60 min</option><option value="none">not on shift</option></select></label>
+      <label><input id="useS2" type="checkbox" checked> System 2 for held decisions</label>
+    </div>
+  </div>
+</section>
+
+<section class="race" id="race">
+  <div class="card clock attacker">
+    <h4>Attacker</h4>
+    <div class="big" id="atkBig">–</div>
+    <div class="sub" id="atkSub"></div>
+    <div class="chain" id="chain"></div>
+  </div>
+  <div class="card clock defender">
+    <h4>Defender</h4>
+    <div class="big" id="defBig">–</div>
+    <div class="sub" id="defSub"></div>
+    <div class="who" id="who"></div>
+  </div>
+</section>
+
+<section class="work">
+  <div class="card graphcard">
+    <div class="cardhead"><h3>Incident graph</h3><span class="legend"><i class="lg ip"></i>address <i class="lg user"></i>account <i class="lg sp"></i>app <i class="lg res"></i>resource <i class="lg st-monitor"></i>monitored <i class="lg st-flagged"></i>held <i class="lg st-contained"></i>contained <i class="lg blocked"></i>blocked attempt <i class="lg atkline"></i>attacker activity (ground truth: the defender never sees this colour)</span></div>
+    <div id="cy"></div>
+    <div class="clockline" id="clockline">T+0:00</div>
+  </div>
+  <div class="card feedcard">
+    <div class="cardhead"><h3>Typed decisions</h3><span class="hint" id="feedCount"></span></div>
+    <div id="feed" class="feed"><p class="empty">Press Play. Each card is one decision: the action, who made it, and the evidence behind it.</p></div>
+  </div>
+</section>
+
+<section class="card tabs">
+  <nav class="tabbar" id="tabbar">
+    <button data-tab="log" class="on">Log stream</button>
+    <button data-tab="planner">Planner</button>
+    <button data-tab="detail">Decision JSON</button>
+    <button data-tab="report">Incident report</button>
+  </nav>
+  <div class="tab" data-tab="log"><table class="log" id="logTable"><thead><tr><th>Time</th><th>Source</th><th>Event</th><th>Result</th></tr></thead><tbody></tbody></table></div>
+  <div class="tab" data-tab="planner" hidden><ol class="plog" id="plannerLog"></ol></div>
+  <div class="tab" data-tab="detail" hidden><div class="detail" id="detail"><p class="empty">Click a decision card.</p></div></div>
+  <div class="tab" data-tab="report" hidden><div class="report" id="report"><p class="empty">The report is written from the decisions as they land.</p></div></div>
+</section>
+
+<section class="card score">
+  <div class="cardhead"><h3>Scorecard: three scenarios, three defenders</h3><button id="scoreBtn">Run scorecard</button></div>
+  <p class="hint">No defender; a human-only SOC where every alert waits for the analyst; and the Laya loop with the settings above. Grades use the scenario's ground truth, which the defender never sees.</p>
+  <div id="scoreOut"></div>
+</section>
+
+<section class="card schema">
+  <div class="cardhead"><h3>The schema is the guardrail</h3></div>
+  <p class="hint">Whoever proposes a decision (Laya, System 2 or a person), it is validated before it runs: closed action set, at least one piece of evidence, evidence must exist in the graph, containment needs a strong signal, irreversible or high-impact actions must ask a human. Edit the decision and try to break it.</p>
+  <div class="schemagrid">
+    <div>
+      <div class="presetrow" id="schemaPresets"></div>
+      <textarea id="schemaIn" spellcheck="false"></textarea>
+      <button id="validateBtn" class="primary">Validate</button>
+    </div>
+    <div><div id="schemaOut" class="schemaout"></div><details><summary>Decision schema</summary><pre id="schemaDoc"></pre></details></div>
+  </div>
+</section>
+
+<footer>
+  <p>Synthetic data only: every account, address (RFC 5737 documentation ranges), app and vault is made up. The attack chain is modelled on Microsoft's November 2026 write-up of ARTEX-driven intrusions. System 1: <a href="https://huggingface.co/VishalMysore/layaForWebTrained" target="_blank" rel="noopener">Laya typed-decisions</a> (ConvAI Innovations, Apache-2.0), System 2 via <a href="https://github.com/mlc-ai/web-llm" target="_blank" rel="noopener">WebLLM</a>. Nothing leaves your browser. <a href="https://github.com/vishalmysore/layaVsArtex" target="_blank" rel="noopener">Source</a> · <a href="./NOTICE.txt">Notices</a></p>
+</footer>
+</main>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
