@@ -12,6 +12,7 @@ const BROKER_OFFICE = "198.51.100.30", HQ = "198.51.100.21", WEB = "192.0.2.30",
 
 const DIRECTORY = {
   domain: "insurance",
+  tenant: "insure.example tenant",
   ips: {
     [BROKER_OFFICE]: { label: "a partner broker office network", known: true },
     [HQ]: { label: "the company head office", known: true },

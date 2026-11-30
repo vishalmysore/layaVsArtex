@@ -47,7 +47,7 @@ export class IncidentGraph {
     switch (ev.type) {
       case "spray": {
         const ip = ent("ip:" + ev.ip);
-        this.node(T, "corp.example tenant");
+        this.node(T, this.dir.tenant || "corp.example tenant");
         this.edge(ip, T, ev.blocked ? "blocked spray" : `${fmt(ev.fails)} failed sign-ins`, ev);
         break;
       }
@@ -58,7 +58,7 @@ export class IncidentGraph {
       }
       case "graph_burst": {
         const p = ent(ev.principal), ip = ent("ip:" + ev.ip);
-        this.node(T, "corp.example tenant");
+        this.node(T, this.dir.tenant || "corp.example tenant");
         this.edge(p, T, ev.blocked ? "blocked Graph calls" : `${ev.requests} Graph calls`, ev);
         this.edge(p, ip, "from", ev);
         break;
