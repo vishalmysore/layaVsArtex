@@ -1,5 +1,7 @@
 # Simulating an AI Agent Attack on an Insurer: Can Typed Decisions Stop a 380,000-Record Data Theft?
 
+![Simulated attack and defence, in pictures](https://raw.githubusercontent.com/vishalmysore/layaVsArtex/main/docs/images/insurance.gif)
+
 **An AI agent can steal hundreds of thousands of insurance records in minutes.** This is a browser simulation of a fictional insurer, built as an educational demo, not a real incident. In it, a leaked API key let an attacker export 380,000 policyholder records and send them out of the company **ten minutes** after the leak. Human analyst workflows lost every time, whether the analyst answered in 10, 30 or 60 minutes. A typed-decision defense loop running in a browser tab **stopped the attack in three minutes**, and in a separate replay of a busy, legitimate renewal season it **never blocked a single real user.**
 
 > **Results (insurance replays, live model)**
