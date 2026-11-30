@@ -12,7 +12,7 @@ A real company has System A (identity sign-ins), System B (an API gateway), Syst
 
 The key idea: **Laya never reads raw logs.** It reads a short, plain-English summary built from them by ordinary code, plus a closed list of options.
 
-*Educational project on synthetic data. Laya is built by [ConvAI Innovations](https://huggingface.co/convaiinnovations/laya-typed-decisions). Not affiliated with Microsoft, Google, Splunk, CrowdStrike or Cribl.*
+*Educational project on synthetic data. Laya is built by [ConvAI Innovations](https://huggingface.co/convaiinnovations/laya-typed-decisions). Not affiliated with Microsoft, Google, Splunk or Cribl. Everything said here about SOC and SIEM platforms comes from their publicly available documentation.*
 
 ## The pipeline
 
@@ -125,14 +125,13 @@ Where an LLM does help is **writing and maintaining parsers offline**: give it s
 
 ## This is how SOC platforms already do it
 
-The large security platforms follow the same split: AI drafts the parser, and deterministic code runs it on every event.
+The large security platforms follow the same split: AI drafts the parser, and deterministic code runs it on every event. (Based on each vendor's publicly available documentation, linked below.)
 
 | Platform | Normalised schema | AI's role |
 |---|---|---|
 | Google SecOps | UDM | Gemini drafts custom parsers and parser extensions from ingested sample logs, with a validate-and-preview step before deployment ([docs](https://docs.cloud.google.com/chronicle/docs/event-processing/parsers-using-ai)) |
 | Splunk | CIM | Auto-schema (alpha) proposes field extractions and CIM mappings for review; Self-Healing Pipelines propose fixes when CIM compliance breaks ([docs](https://help.splunk.com/en/data-management/monitor-and-troubleshoot/ingest-monitoring/1.4/self-healing-pipelines-for-cim-compliance)) |
 | Microsoft Sentinel | ASIM | Parsers are KQL functions, from Microsoft's library or written by hand ([docs](https://learn.microsoft.com/en-us/azure/sentinel/normalization-develop-parsers)) |
-| CrowdStrike Next-Gen SIEM | CrowdStrike Parsing Standard | AI generates a parser from uploaded sample logs |
 | Cribl | Any target, including OCSF | Copilot builds pipelines from a fixed set of functions and asks the user to confirm its assumptions ([docs](https://docs.cribl.io/edge/4.9/copilot-pipelines/)) |
 
 So the data layer is a solved, well-trodden problem. The part this project explores is the **decision**: a small typed model choosing from a closed list of actions, with every choice checked against real event ids before it runs.
