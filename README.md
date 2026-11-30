@@ -2,7 +2,7 @@
 
 **Attackers gave their agents a knowledge graph. So did we.**
 
-Live demo: https://vishalmysore.github.io/layaVsArtex/ · Articles: [docs/article.md](docs/article.md), [What is ARTEX and how to stop it](docs/what-is-artex.md)
+Live demo: https://vishalmysore.github.io/layaVsArtex/ · Articles: [docs/article.md](docs/article.md), [What is ARTEX and how to stop it](docs/what-is-artex.md), [Preventing cybersecurity incidents using decision models](docs/preventing-incidents-with-decision-models.md)
 
 > **Disclaimer.** This is an educational project and a research demo, not a security product. It runs on synthetic data only, contains no attack tooling, is not connected to any real tenant, and is not affiliated with or endorsed by Microsoft or ConvAI Innovations. Do not use it to make real security decisions.
 >
