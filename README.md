@@ -52,6 +52,16 @@ Every triage output is a typed decision, not text:
 2. **Leaked secret to Key Vault in five minutes**: a client secret pushed to a public repository is used within two minutes; Global Administrator nine minutes after the leak if nobody acts.
 3. **Busy Monday, no attacker**: weekend password expiry locks out the office, the build server fails with an expired secret, an admin rotates a secret under a change ticket, people sign in from home and abroad. The right answer is to leave it all alone.
 
+### Insurance tab (all synthetic)
+
+The page has a second tab where the same loop defends an insurer's policyholder and claims data:
+
+4. **Broker portal to policyholder data**: credential stuffing against the broker portal finds a broker excluded from MFA; the agent walks claim IDs on the claims API (an IDOR), mass-downloads policy documents, signs in as the claims app with a secret from the portal's source map, exports the claims lake and sends it to an external file-sharing site. Without a defender the data leaves at minute 32.
+5. **Leaked claims-API key to a policyholder scrape**: the API's secret is pushed to a public repository and the data is out about ten minutes later if nobody acts.
+6. **Renewal season, no attacker**: broker lockouts, a broker downloading hundreds of renewal documents, a bad release flooding the API with 404s, the actuarial batch exporting the whole claims lake, and an auditor pulling records under a ticket. The right answer is to leave it alone.
+
+The insurance workers judge data access against each identity's usual volume (a 4,200-document download by a broker who usually takes 25 is strong evidence; 380 renewal documents by a broker who usually takes 450 is not), and the decision model is asked the same typed questions in insurance wording.
+
 Accounts live in `corp.example`; addresses are RFC 5737 documentation ranges; nothing in the repository is a real indicator.
 
 ## Run it
@@ -67,7 +77,7 @@ No model is bundled. System 1 streams from Hugging Face ([`VishalMysore/layaForW
 
 ## Files
 
-- `web/scenarios.js`: attack scripts as steps that succeed or fail against the controls in force when they run
+- `web/scenarios.js`, `web/insurance.js`, `web/domains.js`: attack scripts per tab as steps that succeed or fail against the controls in force when they run
 - `web/engine.js`: replay clock, controls, planner, hunt, analyst, scoreboard
 - `web/evidence.js`: the workers (evidence signals with event references)
 - `web/catalog.js`: action catalog, decision schema, validator

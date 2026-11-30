@@ -49,8 +49,10 @@ export function gatherEvidence(g, target) {
     const spIn = evs.filter((e) => (e.type === "sp_signin" || e.type === "sp_fail") && !(dir.sps[e.sp]?.usualIps || []).includes(name));
     if (spIn.length) add("apps_from_address", "strong", `app ${[...new Set(spIn.map((e) => e.sp))].join(", ")} signed in (or tried to) from this address, which is not where it normally runs`, spIn.map((e) => e.id), ["T1078.004"]);
     const users = new Set(evs.filter((e) => e.type === "signin" && !e.blocked).map((e) => e.user));
-    const used = evs.filter((e) => ["graph_burst", "github", "kv_read"].includes(e.type) && !e.blocked);
-    if (used.length) add("activity_from_address", "strong", `the address was then used for ${[...new Set(used.map((e) => ({ graph_burst: "Graph reconnaissance", github: "code searches", kv_read: "Key Vault reads" }[e.type])))].join(", ")}${users.size ? ` by ${[...users].join(", ")}` : ""}`, used.map((e) => e.id));
+    const used = evs.filter((e) => ["graph_burst", "github", "kv_read", "api_scrape", "data_export"].includes(e.type) && !e.blocked
+      // insurance domain only (the cloud scenarios keep their original evidence): a known company host doing its job is not "used by an attacker"
+      && !(dir.domain === "insurance" && dir.ips[name]?.known));
+    if (used.length) add("activity_from_address", "strong", `the address was then used for ${[...new Set(used.map((e) => ({ graph_burst: "Graph reconnaissance", github: "code searches", kv_read: "Key Vault reads", api_scrape: "claims-API scraping", data_export: e.dest ? "sending data outside the company" : "bulk data exports" }[e.type])))].join(", ")}${users.size ? ` by ${[...users].join(", ")}` : ""}`, used.map((e) => e.id));
     if (known) add("known_network", "benign", `this is ${ipLabel(dir, name)}`, evs.slice(0, 1).map((e) => e.id));
     else add("unknown_network", "weak", `not a company network: ${ipLabel(dir, name)}`, evs.slice(0, 1).map((e) => e.id));
   }
@@ -123,6 +125,34 @@ export function gatherEvidence(g, target) {
     const blocked = evs.filter((e) => e.blocked);
     if (blocked.length) add("retried_after_block", "strong", `${blocked.length} attempt${blocked.length > 1 ? "s" : ""} to use the app failed after it was contained, and the attacker kept trying`, blocked.map((e) => e.id));
   }
+  // data access (insurance domain): claims-API scraping and bulk exports, judged against the principal's usual volume
+  if (kind === "user" || kind === "sp") {
+    const pr = (kind === "user" ? dir.users[name] : dir.sps[name]) || {};
+    const usual = pr.usualIps || [];
+    const storeName = (s) => dir.stores?.[s] || s;
+    const sum = (arr, k) => arr.reduce((a, e) => a + (e[k] || 0), 0);
+    const scr = evs.filter((e) => e.type === "api_scrape" && !e.blocked && e.principal === target);
+    const idor = scr.filter((e) => e.sequential && e.foreign > 0);
+    if (idor.length) add("claims_scraping", "strong", `${fmt(sum(idor, "requests"))} claims-API requests walking claim IDs one by one in ${mins(idor[0].window)}: ${fmt(sum(idor, "notFound"))} not found or forbidden, ${fmt(sum(idor, "foreign"))} records belonging to other customers`, idor.map((e) => e.id), ["T1190", "T1213"]);
+    const rel = scr.filter((e) => !e.sequential && e.ticket && usual.includes(e.ip));
+    if (rel.length) add("errors_after_release", "benign", `${fmt(sum(rel, "notFound"))} not-found errors from its usual host, ${ipLabel(dir, rel[0].ip)}, right after release ${rel[0].ticket}; no records outside its own scope`, rel.map((e) => e.id));
+    const odd = scr.filter((e) => !idor.includes(e) && !rel.includes(e));
+    if (odd.length) add("api_error_burst", "weak", `a burst of ${fmt(sum(odd, "requests"))} API requests with ${fmt(sum(odd, "notFound"))} errors`, odd.map((e) => e.id));
+    const ex = evs.filter((e) => e.type === "data_export" && !e.blocked && e.principal === target);
+    const out = ex.filter((e) => e.dest);
+    if (out.length) add("external_transfer", "strong", `sent ${fmt(sum(out, "mb"))} MB from ${storeName(out[0].store)} to ${out[0].dest}`, out.map((e) => e.id), ["T1567.002"]);
+    const inside = ex.filter((e) => !e.dest);
+    const base = (e) => pr.baseline?.[e.store] || 50;
+    const ticketed = inside.filter((e) => e.ticket);
+    const huge = inside.filter((e) => !e.ticket && e.records / base(e) >= 10);
+    const normal = inside.filter((e) => !e.ticket && e.records / base(e) <= 2 && usual.includes(e.ip));
+    const above = inside.filter((e) => !ticketed.includes(e) && !huge.includes(e) && !normal.includes(e));
+    if (huge.length) add("bulk_export", "strong", `exported ${fmt(huge[0].records)} ${huge[0].unit || "records"} from ${storeName(huge[0].store)} in ${mins(huge[0].window)}, about ${fmt(Math.round(huge[0].records / base(huge[0])))}× its usual volume`, huge.map((e) => e.id), ["T1530"]);
+    if (above.length) add("export_above_usual", "weak", `exported ${fmt(above[0].records)} ${above[0].unit || "records"} from ${storeName(above[0].store)}, more than its usual volume of about ${fmt(base(above[0]))}`, above.map((e) => e.id));
+    if (normal.length) add("routine_export", "benign", `exported ${fmt(normal[0].records)} ${normal[0].unit || "records"} from ${storeName(normal[0].store)} from ${kind === "user" ? "their usual location" : "its usual host"}, in line with ${kind === "user" ? "their" : "its"} usual volume of about ${fmt(base(normal[0]))}`, normal.map((e) => e.id));
+    if (ticketed.length) add("export_under_ticket", "benign", `exported ${fmt(ticketed[0].records)} ${ticketed[0].unit || "records"} from ${storeName(ticketed[0].store)} under approval ticket ${ticketed[0].ticket}`, ticketed.map((e) => e.id));
+  }
+
   // the hunt: links to things the defender already contained (this is what makes containment cascade)
   const contained = (id) => g.nodes.get(id)?.status === "contained";
   if (kind === "ip") {

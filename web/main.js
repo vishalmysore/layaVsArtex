@@ -1,4 +1,5 @@
 import { SCENARIOS, SCENARIO, ATTACKER, BENIGN, DETECTOR } from "./scenarios.js";
+import { DOMAINS, DOMAIN, ALL_SCENARIOS, ANY_SCENARIO, domainOf } from "./domains.js";
 import { Replay, baseline, GOAL, RUN_DEFAULTS } from "./engine.js";
 import { ACTIONS, DECISION_SCHEMA, validateDecision } from "./catalog.js";
 import { gatherEvidence } from "./evidence.js";
@@ -11,9 +12,13 @@ const fmtT = (m) => { if (m == null) return "–"; const s = Math.round(m * 60);
 const fmtM = (m) => (m == null ? "–" : m < 1 ? `${Math.round(m * 60)} s` : `${Math.floor(m / 60) ? Math.floor(m / 60) + " h " : ""}${Math.round(m % 60)} min`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const BLOCK_TEXT = { 53003: "blocked by Conditional Access (53003)", 50057: "account disabled (50057)", 50076: "MFA required, not completed (50076)", 7000112: "application disabled (7000112)", 7000215: "invalid client secret (7000215)", session: "session revoked" };
-const STEP_LABEL = { spray: "Spray", signin: "Foothold", graph_burst: "Graph recon", github: "Secret hunt", sp_fail: "Secret tries", sp_signin: "App sign-in", kv_read: "Vault read", cred_add: "Own credential", role_assign: "Global Admin" };
+const STEP_LABEL = { spray: "Spray", signin: "Foothold", graph_burst: "Graph recon", github: "Secret hunt", sp_fail: "Secret tries", sp_signin: "App sign-in", kv_read: "Vault read", cred_add: "Own credential", role_assign: "Global Admin", api_scrape: "Claims scrape", data_export: "Bulk export" };
+// per-scenario wording for the attacker's goal (the cloud scenarios keep the original "Global Admin" text)
+const goalOf = (scn) => scn.goalLabel || "Global Admin";
+const preventedOf = (scn) => scn.preventedText || "Privileged access prevented";
+const goalPhraseOf = (scn) => scn.goalPhrase || "privileged access";
 
-const S = { scn: SCENARIOS[0], replay: null, running: false, stop: false, cy: null, base: {}, selected: null };
+const S = { domain: DOMAINS[0], scn: SCENARIOS[0], replay: null, running: false, stop: false, cy: null, base: {}, selected: null };
 window.__lva = { S, MD };
 
 // ------------------------------------------------------------------ settings
@@ -69,7 +74,7 @@ async function loadS2() {
 }
 
 // ------------------------------------------------------------------ graph
-const COLX = { ip: 90, user: 360, sp: 360, org: 640, repo: 640, vault: 640, role: 640 };
+const COLX = { ip: 90, user: 360, sp: 360, org: 640, repo: 640, vault: 640, role: 640, store: 640, ext: 640 };
 function nodeLabel(n) {
   const dir = S.scn.directory;
   let l = n.label;
@@ -90,6 +95,8 @@ function initCy() {
       { selector: "node[kind='vault'], node[kind='repo'], node[kind='org'], node[kind='role']", style: { shape: "barrel", "background-color": "#14b8a6", width: 28, height: 26 } },
       { selector: "node[kind='role']", style: { shape: "star", "background-color": "#eab308" } },
       { selector: "node[kind='org']", style: { shape: "round-rectangle", width: 40, height: 28 } },
+      { selector: "node[kind='store']", style: { shape: "barrel", "background-color": "#14b8a6", width: 30, height: 28 } },
+      { selector: "node[kind='ext']", style: { shape: "diamond", "background-color": "#f87171", width: 30, height: 30 } },
       { selector: "node.monitor", style: { "border-color": "#fbbf24", "border-width": 3 } },
       { selector: "node.flagged", style: { "border-color": "#fb923c", "border-width": 3, "border-style": "dashed" } },
       { selector: "node.contained", style: { "border-color": "#36d399", "border-width": 5, color: "#bbf7d0" } },
@@ -138,7 +145,7 @@ function pulse(id) { const el = S.cy.$id(id); el.addClass("pulse"); setTimeout((
 
 // ------------------------------------------------------------------ panels
 function logRow(ev) {
-  const src = { spray: "Entra sign-in logs", signin: "Entra sign-in logs", graph_burst: "Graph activity logs", github: "GitHub audit log", secret_alert: "GitHub secret scanning", sp_fail: "Entra SP sign-ins", sp_signin: "Entra SP sign-ins", kv_read: "Key Vault diagnostics", cred_add: "Entra audit log", role_assign: "Entra audit log" }[ev.type];
+  const src = { spray: "Entra sign-in logs", signin: "Entra sign-in logs", graph_burst: "Graph activity logs", github: "GitHub audit log", secret_alert: "GitHub secret scanning", sp_fail: "Entra SP sign-ins", sp_signin: "Entra SP sign-ins", kv_read: "Key Vault diagnostics", cred_add: "Entra audit log", role_assign: "Entra audit log", api_scrape: "Claims API gateway logs", data_export: ev.dest ? "Egress proxy logs" : "Data store audit logs" }[ev.type];
   const fmt = (n) => Number(n).toLocaleString("en-US");
   const txt = {
     spray: () => `${fmt(ev.fails)} failed sign-ins from ${ev.ip} against ${fmt(ev.accounts)} accounts in ${ev.window} min (peak ${fmt(ev.peak)}/min)`,
@@ -151,6 +158,8 @@ function logRow(ev) {
     kv_read: () => `${ev.principal} read ${ev.secrets} secrets from ${ev.vault}`,
     cred_add: () => `${ev.by} added a client secret to ${ev.app}${ev.ticket ? ` (ticket ${ev.ticket})` : ""}`,
     role_assign: () => `${ev.by} → ${ev.target}: ${ev.role}${ev.pim ? " via PIM" : ""}${ev.ticket ? ` (ticket ${ev.ticket})` : ""}`,
+    api_scrape: () => `${ev.principal} made ${fmt(ev.requests)} claims-API requests from ${ev.ip}${ev.sequential ? " walking claim IDs" : ""}: ${fmt(ev.notFound)} not found${ev.foreign ? `, ${fmt(ev.foreign)} other customers' records returned` : ""}${ev.ticket ? ` (release ${ev.ticket})` : ""}`,
+    data_export: () => (ev.dest ? `${ev.principal} sent ${fmt(ev.mb)} MB from ${ev.store} to ${ev.dest}` : `${ev.principal} exported ${fmt(ev.records)} ${ev.unit || "records"} from ${ev.store}${ev.ticket ? ` (ticket ${ev.ticket})` : ""}`),
   }[ev.type]();
   const res = ev.blocked ? BLOCK_TEXT[ev.blockCode] || "blocked" : ev.type === "sp_fail" ? "failed" : "succeeded";
   const truth = ev.actor === ATTACKER ? (ev.blocked ? "res-blocked" : "res-ok") : "res-benign";
@@ -225,7 +234,7 @@ function chainSync(sum) {
   $("chain").innerHTML = steps.map((s) => {
     const st = R?.stepState.get(s.id);
     const cls = st === "ok" ? "ok" : st === "blocked" ? "blocked" : R?.done ? "never" : "";
-    return `<span class="chip ${cls}" title="${s.id}">${STEP_LABEL[s.type]}</span>`;
+    return `<span class="chip ${cls}" title="${s.id}">${s.label || STEP_LABEL[s.type]}</span>`;
   }).join("") || `<span class="hint">No attacker in this scenario.</span>`;
 }
 
@@ -238,13 +247,13 @@ function raceSync() {
     $("atkBig").textContent = "no attacker"; $("atkBig").className = "big";
     $("atkSub").textContent = "Every event in this replay is legitimate.";
   } else if (sum.privileged != null) {
-    $("atkBig").textContent = `Global Admin at ${fmtT(sum.privileged)}`; $("atkBig").className = "big";
-    $("atkSub").textContent = `${sum.stepsReached} of ${sum.attackSteps} attack steps succeeded.${base?.privileged != null ? ` Without a defender: Global Admin at ${fmtT(base.privileged)}.` : ""}`;
+    $("atkBig").textContent = `${goalOf(S.scn)} at ${fmtT(sum.privileged)}`; $("atkBig").className = "big";
+    $("atkSub").textContent = `${sum.stepsReached} of ${sum.attackSteps} attack steps succeeded.${base?.privileged != null ? ` Without a defender: ${goalOf(S.scn)} at ${fmtT(base.privileged)}.` : ""}`;
   } else {
     const fin = R.done;
-    $("atkBig").textContent = fin ? "Privileged access prevented" : `${sum.stepsReached} of ${sum.attackSteps} steps so far`;
+    $("atkBig").textContent = fin ? preventedOf(S.scn) : `${sum.stepsReached} of ${sum.attackSteps} steps so far`;
     $("atkBig").className = fin ? "big prevented" : "big";
-    $("atkSub").textContent = `${sum.stepsReached} attack steps succeeded, ${sum.stepsBlocked} blocked${fin ? `, ${sum.stepsNeverRun} never reached` : ""}.${base?.privileged != null ? ` Without a defender the agent is Global Admin at ${fmtT(base.privileged)}.` : ""}`;
+    $("atkSub").textContent = `${sum.stepsReached} attack steps succeeded, ${sum.stepsBlocked} blocked${fin ? `, ${sum.stepsNeverRun} never reached` : ""}.${base?.privileged != null ? ` Without a defender ${S.scn.goalLabel ? "the goal is reached" : "the agent is Global Admin"} at ${fmtT(base.privileged)}.` : ""}`;
   }
   chainSync(sum);
   if (sum.containedAt != null) { $("defBig").textContent = `Contained at ${fmtT(sum.containedAt)}`; }
@@ -263,7 +272,7 @@ function reportSync() {
   $("report").innerHTML = `
     <h4>Incident report: ${esc(S.scn.title)} (synthetic)</h4>
     <p>Goal: ${esc(GOAL)}</p>
-    <p>${S.scn.attackerEntities.length ? (sum.privileged != null ? `The attacker reached privileged access at ${fmtT(sum.privileged)}.` : `The attacker did not reach privileged access.`) + ` ${sum.stepsReached} of ${sum.attackSteps} attack steps succeeded, ${sum.stepsBlocked} were blocked by a control and ${sum.stepsNeverRun} were never reached. ${sum.containedAt != null ? `Every later attempt failed after ${fmtT(sum.containedAt)}.` : ""}` : "No attacker activity in this replay."} ${sum.decisions} triage decisions were made: ${Object.entries(sum.byWho).map(([k, v]) => `${v} ${k === "analyst" ? "held for an analyst" : `applied by ${k}`}`).join(", ")}.</p>
+    <p>${S.scn.attackerEntities.length ? (sum.privileged != null ? `The attacker reached ${goalPhraseOf(S.scn) === "privileged access" ? "privileged access" : "its goal (" + goalPhraseOf(S.scn) + ")"} at ${fmtT(sum.privileged)}.` : `The attacker did not reach ${goalPhraseOf(S.scn) === "privileged access" ? "privileged access" : "its goal (" + goalPhraseOf(S.scn) + ")"}.`) + ` ${sum.stepsReached} of ${sum.attackSteps} attack steps succeeded, ${sum.stepsBlocked} were blocked by a control and ${sum.stepsNeverRun} were never reached. ${sum.containedAt != null ? `Every later attempt failed after ${fmtT(sum.containedAt)}.` : ""}` : "No attacker activity in this replay."} ${sum.decisions} triage decisions were made: ${Object.entries(sum.byWho).map(([k, v]) => `${v} ${k === "analyst" ? "held for an analyst" : `applied by ${k}`}`).join(", ")}.</p>
     <h4>Actions taken, each with its evidence</h4>
     <ol>${items.map((r) => `<li><b>${fmtT(r.applied.t)}</b> ${esc(r.applied.by)} applied <b>${esc(r.applied.action)}</b> to <code>${esc(r.decision.target)}</code>${r.analyst ? ` (proposed: ${esc(r.decision.decision)})` : ""}. Evidence: ${r.decision.evidence.map((e) => `${esc(e.text)} [${e.refs.join(", ")}]`).join("; ")}. ${r.decision.mitre.length ? "ATT&amp;CK: " + r.decision.mitre.join(", ") + "." : ""}</li>`).join("") || "<li>None.</li>"}</ol>
     <h4>Still open</h4>
@@ -281,7 +290,7 @@ function reset() {
   $("plannerLog").innerHTML = "";
   $("report").innerHTML = `<p class="empty">The report is written from the decisions as they land.</p>`;
   $("detail").innerHTML = `<p class="empty">Click a decision card.</p>`;
-  $("atkBig").textContent = "–"; $("atkBig").className = "big"; $("atkSub").textContent = S.base[S.scn.id]?.privileged != null ? `Without a defender this agent is Global Admin at ${fmtT(S.base[S.scn.id].privileged)}.` : "";
+  $("atkBig").textContent = "–"; $("atkBig").className = "big"; $("atkSub").textContent = S.base[S.scn.id]?.privileged != null ? `Without a defender this agent ${S.scn.goalLabel ? "reaches its goal" : "is Global Admin"} at ${fmtT(S.base[S.scn.id].privileged)}.` : "";
   $("defBig").textContent = "–"; $("defSub").textContent = ""; $("who").innerHTML = ""; $("clockline").textContent = "T+0:00:00";
   S.replay = null; chainSync();
   $("playBtn").textContent = "▶ Play";
@@ -322,7 +331,8 @@ async function stepOnce() {
 }
 
 function pickScenario(id) {
-  S.scn = SCENARIO[id];
+  S.scn = ANY_SCENARIO[id];
+  if (domainOf(S.scn) !== S.domain) renderDomain(domainOf(S.scn).id, false);
   document.querySelectorAll(".scn").forEach((b) => b.classList.toggle("on", b.dataset.id === id));
   reset();
 }
@@ -330,7 +340,7 @@ function pickScenario(id) {
 // ------------------------------------------------------------------ scorecard
 export async function scorecard() {
   const out = [];
-  for (const scn of SCENARIOS) {
+  for (const scn of S.domain.scenarios) {
     const b = await baseline(scn);
     const set = settings();
     const human = await new Replay(scn, { laya: async () => null, s2: null }, { ...set, analystDelay: set.analystDelay ?? 30, useS2: false }).run();
@@ -346,7 +356,7 @@ async function renderScore() {
     S.lastScore = rows;
     const priv = (s) => (s.privileged != null ? `<span class="bad">${fmtT(s.privileged)}</span>` : `<span class="good">prevented</span>`);
     const line = (name, s, scn) => `<tr><td>${esc(scn.title)}</td><td>${name}</td><td>${scn.attackerEntities.length ? priv(s) : "–"}</td><td>${s.attackSteps ? `${s.stepsReached}/${s.attackSteps}` : "–"}</td><td>${s.containedAt != null ? fmtT(s.containedAt) : s.attackSteps ? "–" : ""}</td><td>${s.decisions || "–"}</td><td>${s.byWho?.Laya || 0}</td><td>${s.byWho?.["System 2"] || 0}</td><td>${s.held || 0}</td><td>${s.laya?.n ? `${s.laya.correct}/${s.laya.n}` : "–"}</td><td class="${s.falseContainments ? "bad" : ""}">${s.falseContainments}</td><td class="${s.benignBlocked ? "bad" : ""}">${s.benignBlocked}</td></tr>`;
-    $("scoreOut").innerHTML = `<table><thead><tr><th>Scenario</th><th>Defender</th><th>Global Admin</th><th>Attack steps that worked</th><th>Contained at</th><th>Decisions</th><th>Laya auto</th><th>System 2 auto</th><th>Held for analyst</th><th>Laya right</th><th>False containments</th><th>Legit events blocked</th></tr></thead><tbody>${rows.map((r) => line("none", r.b, r.scn) + line(`analyst only (${settings().analystDelay ?? 30} min)`, r.human, r.scn) + line("Laya loop", r.laya, r.scn)).join("")}</tbody></table>`;
+    $("scoreOut").innerHTML = `<table><thead><tr><th>Scenario</th><th>Defender</th><th>${esc(S.domain.goal)}</th><th>Attack steps that worked</th><th>Contained at</th><th>Decisions</th><th>Laya auto</th><th>System 2 auto</th><th>Held for analyst</th><th>Laya right</th><th>False containments</th><th>Legit events blocked</th></tr></thead><tbody>${rows.map((r) => line("none", r.b, r.scn) + line(`analyst only (${settings().analystDelay ?? 30} min)`, r.human, r.scn) + line("Laya loop", r.laya, r.scn)).join("")}</tbody></table>`;
   } catch (e) { console.error(e); $("scoreOut").innerHTML = `<p class="status err">${esc(e.message)}</p>`; }
   $("scoreBtn").disabled = false;
 }
@@ -393,24 +403,35 @@ function validate() {
   $("schemaOut").innerHTML = (v.ok ? `<p class="ok">Accepted: this decision may run${d.requires_human ? " once a person approves it" : " automatically"}.</p>` : `<p class="no">Rejected (${v.errors.length})</p><ul>${v.errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>`) + `<p class="hint">Signals the worker found for this target: ${esc(known)}</p>`;
 }
 
+// ------------------------------------------------------------------ domain tabs
+function renderDomain(id, pickFirst) {
+  S.domain = DOMAIN[id];
+  document.querySelectorAll(".dom").forEach((b) => b.classList.toggle("on", b.dataset.id === id));
+  $("scenarios").innerHTML = S.domain.scenarios.map((s) => `<button class="scn" data-id="${s.id}"><b>${esc(s.title)}</b><span>${esc(s.blurb)}</span></button>`).join("");
+  document.querySelectorAll(".scn").forEach((b) => (b.onclick = () => pickScenario(b.dataset.id)));
+  $("scoreOut").innerHTML = "";
+  if (pickFirst) pickScenario(S.domain.scenarios[0].id);
+}
+
 // ------------------------------------------------------------------ boot
 async function boot() {
   $("goalText").textContent = GOAL;
-  $("scenarios").innerHTML = SCENARIOS.map((s) => `<button class="scn" data-id="${s.id}"><b>${esc(s.title)}</b><span>${esc(s.blurb)}</span></button>`).join("");
-  document.querySelectorAll(".scn").forEach((b) => (b.onclick = () => pickScenario(b.dataset.id)));
+  $("domains").innerHTML = DOMAINS.map((d) => `<button class="dom" data-id="${d.id}" title="${esc(d.blurb)}">${esc(d.label)}</button>`).join("");
+  document.querySelectorAll(".dom").forEach((b) => (b.onclick = () => { if (!S.running) renderDomain(b.dataset.id, true); }));
   $("tau").oninput = () => ($("tauOut").textContent = Number($("tau").value) > 1 ? "never" : Number($("tau").value).toFixed(2));
   // settings apply to the next replay, so clear the finished one: otherwise the clocks still show the old settings
   for (const id of ["tau", "analyst", "useS2"]) $(id).addEventListener("change", () => { if (!S.running) reset(); });
   $("playBtn").onclick = play; $("stepBtn").onclick = stepOnce; $("resetBtn").onclick = reset;
   $("scoreBtn").onclick = renderScore;
   document.querySelectorAll("#tabbar button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
-  for (const s of SCENARIOS) S.base[s.id] = await baseline(s);
+  for (const s of ALL_SCENARIOS) S.base[s.id] = await baseline(s);
   const q = new URLSearchParams(location.search);
-  pickScenario(SCENARIO[q.get("scenario")] ? q.get("scenario") : SCENARIOS[0].id);
+  if (ANY_SCENARIO[q.get("scenario")]) pickScenario(q.get("scenario"));
+  else renderDomain(DOMAIN[q.get("domain")] ? q.get("domain") : DOMAINS[0].id, true);
   await MD.loadRecorded();
   updatePill();
   initSchema();
   initModels();
-  Object.assign(window.__lva, { play, reset, pickScenario, scorecard, renderScore, settings, ready: true, export: MD.exportRecorded, selectResult, showTab });
+  Object.assign(window.__lva, { play, reset, pickScenario, renderDomain, scorecard, renderScore, settings, ready: true, export: MD.exportRecorded, selectResult, showTab });
 }
 boot();

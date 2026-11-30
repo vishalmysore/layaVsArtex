@@ -42,18 +42,41 @@ export const OPTION_TEXT = {
 
 // Preconditions narrow the closed set by facts, not by judgement: rotating a secret only makes sense while nobody has
 // used it yet (once the app signed in from elsewhere, or added a secret of its own, rotation no longer locks anyone out).
-const USED = ["signin_from_new_address", "vault_read", "credential_added_without_ticket", "self_assigned_role", "graph_enumeration", "secret_guessing"];
+const USED = ["signin_from_new_address", "vault_read", "credential_added_without_ticket", "self_assigned_role", "graph_enumeration", "secret_guessing", "claims_scraping", "bulk_export", "external_transfer"];
+
+// Insurance domain: the same actions, described by the evidence an insurer sees (data access rather than admin roles).
+export const OPTION_TEXT_INSURANCE = {
+  ip: {
+    NO_ACTION: "a known broker, company or partner network; the failures are ordinary forgotten or expired passwords",
+    MONITOR: "an unknown network with a little activity and no attack pattern",
+    BLOCK_IP: "credential stuffing: thousands of failed sign-ins against many broker accounts, or an address used to scrape or steal data",
+  },
+  user: {
+    NO_ACTION: "the real user: a few wrong passwords, MFA passed, document volumes in line with normal work, or work under an approval ticket",
+    MONITOR: "unusual but explained, such as a sign-in from a new place with MFA passed",
+    REQUIRE_MFA: "a sign-in without MFA from a normal place, with nothing else suspicious",
+    REVOKE_SESSIONS: "a stolen session may be in use, but the password is not known to be compromised",
+    DISABLE_ACCOUNT: "an attacker controls the account: it signed in from a credential-stuffing address, or it is scraping claims or mass-downloading policyholder documents",
+  },
+  sp: {
+    NO_ACTION: "normal app activity from its usual host and usual data volumes, or work under a change ticket",
+    MONITOR: "errors with an innocent explanation, such as not-found errors after a release on its usual host",
+    ROTATE_SECRET: "the secret was exposed but nobody has used it from a new address yet",
+    ISOLATE_SERVICE_PRINCIPAL: "an attacker is using the app: sign-ins from a new address, secret guessing, scraping claim records, exports far above normal, or sending data outside the company",
+  },
+};
+const optionText = (domain) => (domain === "insurance" ? OPTION_TEXT_INSURANCE : OPTION_TEXT);
 export function optionsFor(kind, signals = []) {
   const ids = new Set(signals.map((s) => s.id));
   return OPTIONS[kind].filter((a) => a !== "ROTATE_SECRET" || (ids.has("secret_leaked") && !USED.some((u) => ids.has(u))));
 }
 
-export function questionsFor(kind, signals) {
+export function questionsFor(kind, signals, domain) {
   return {
     verdict: {
       type: "choice",
       instructions: `Which response should the security team take for this ${KINDS[kind]}?`,
-      criteria: Object.fromEntries(optionsFor(kind, signals).map((a) => [a, OPTION_TEXT[kind][a]])),
+      criteria: Object.fromEntries(optionsFor(kind, signals).map((a) => [a, optionText(domain)[kind][a]])),
     },
     hostile: { type: "noul", instructions: `An attacker is using this ${KINDS[kind]}` },
   };
@@ -93,12 +116,12 @@ export function holdReasons({ kind, action, p, hostile, target, dir }, gate = GA
 // ------------------------------------------------------------------------------------------- System 2
 export const S2_SYSTEM = "You are a security analyst triaging an incident. You choose one response from a fixed list and cite the evidence ids that support it. Answer with one JSON object only.";
 
-export function s2Prompt({ target, kind, state, signals, laya }) {
+export function s2Prompt({ target, kind, state, signals, laya, domain }) {
   const lines = [
     state, "",
     "Evidence ids: " + signals.map((s, i) => `${i + 1}=${s.id}`).join(", "),
     "", "Allowed responses:",
-    ...ALLOWED[kind].map((a) => `- ${a}: ${a === "ESCALATE_TO_HUMAN" ? "you cannot tell; an analyst must look" : OPTION_TEXT[kind][a]}`),
+    ...ALLOWED[kind].map((a) => `- ${a}: ${a === "ESCALATE_TO_HUMAN" ? "you cannot tell; an analyst must look" : optionText(domain)[kind][a]}`),
   ];
   if (laya) lines.push("", `A smaller model suggested ${laya.action} (p=${laya.p.toFixed(2)}) but was unsure.`);
   lines.push("", 'Reply with JSON: {"decision": "<one allowed response>", "evidence": ["<evidence id>", ...], "reason": "<a few words>"}');
@@ -138,7 +161,7 @@ export async function triage(g, intent, models, gate = GATE_DEFAULTS) {
   const signals = gatherEvidence(g, target);
   if (!signals.length) return null;
   const state = stateText(g, target, signals);
-  const questions = questionsFor(kind, signals);
+  const questions = questionsFor(kind, signals, dir.domain);
   let ms = 0;
   const ctx = { signals, eventIds: new Set(g.events.keys()), entities: new Set(g.entities().map((n) => n.id)), dir };
 
@@ -165,7 +188,7 @@ export async function triage(g, intent, models, gate = GATE_DEFAULTS) {
   // not when the action is simply too big to automate: those go to a person whoever proposes them.
   const judgement = decision.hold_reasons.some((x) => /unsure|disagrees|validator|not loaded/.test(x));
   if (decision.requires_human && judgement && models.s2) {
-    const prompt = s2Prompt({ target, kind, state, signals, laya });
+    const prompt = s2Prompt({ target, kind, state, signals, laya, domain: dir.domain });
     const r2 = await models.s2(S2_SYSTEM, prompt);
     if (r2) {
       ms += r2.latency_ms || 0;

@@ -32,7 +32,7 @@ LOAD = """async ({ variant, backend, s2 }) => {
 }"""
 
 PROBE = """async ({ sweep }) => {
-  const { SCENARIOS } = await import("./scenarios.js");
+  const { ALL_SCENARIOS: SCENARIOS } = await import("./domains.js");
   const { Replay } = await import("./engine.js");
   const L = window.__lva, MD = L.MD;
   const out = [];
@@ -87,7 +87,7 @@ with sync_playwright() as p:
     if cmd == "record":
         (ROOT / "web" / "recorded.json").write_text(json.dumps(res["recorded"], separators=(",", ":")))
         print("wrote web/recorded.json:", len(res["recorded"]["laya"]), "Laya answers,", len(res["recorded"]["s2"]), "System 2 answers")
-    for o in res["out"][: len(SWEEP_PROBE) * 3]:
+    for o in res["out"][: len(SWEEP_PROBE) * 6]:
         print("\n==", o["scenario"], json.dumps(o["summary"]))
         for d in o["decisions"]:
             l = d["laya"] or {}

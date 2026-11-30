@@ -108,6 +108,27 @@ export class IncidentGraph {
         if (by !== tgt) this.edge(by, tgt, "granted role to", ev);
         break;
       }
+      // insurance domain (insurance.js)
+      case "api_scrape": {
+        const p = ent(ev.principal), ip = ent("ip:" + ev.ip);
+        const st = this.touch("store:" + ev.store, ev, this.dir.stores?.[ev.store]?.replace(/^the /, "") || ev.store).id;
+        this.edge(p, st, ev.blocked ? "blocked API calls" : `${fmt(ev.requests)} API calls`, ev);
+        this.edge(p, ip, "from", ev);
+        break;
+      }
+      case "data_export": {
+        const p = ent(ev.principal), ip = ent("ip:" + ev.ip);
+        const st = this.touch("store:" + ev.store, ev, this.dir.stores?.[ev.store]?.replace(/^the /, "") || ev.store).id;
+        if (ev.dest) {
+          const x = this.touch("ext:" + ev.dest, ev, ev.dest.replace(/^an? /, "")).id;
+          this.edge(st, x, ev.blocked ? "blocked transfer" : `${fmt(ev.mb)} MB sent`, ev);
+          this.edge(p, x, ev.blocked ? "blocked transfer" : "sent data", ev);
+        } else {
+          this.edge(p, st, ev.blocked ? "blocked export" : `exported ${fmt(ev.records)}`, ev);
+        }
+        this.edge(p, ip, "from", ev);
+        break;
+      }
       default: break;
     }
     return [...touched];

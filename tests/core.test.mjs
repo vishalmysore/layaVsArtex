@@ -110,7 +110,8 @@ test("recorded.json covers every Laya call of the default replays (re-record if 
   const rec = JSON.parse(fs.readFileSync(new URL("../web/recorded.json", import.meta.url), "utf8"));
   if (!Object.keys(rec.laya || {}).length) return; // nothing recorded yet
   const missing = [];
-  for (const scn of SCENARIOS) {
+  const { ALL_SCENARIOS } = await import("../web/domains.js");
+  for (const scn of ALL_SCENARIOS) {
     const models = {
       laya: async (state, q) => { const r = rec.laya[layaKey(state, q)]; if (!r) missing.push(`${scn.id}: ${state.split("\n")[0]}`); return r ? { ...r, recorded: true } : null; },
       s2: async (sys, prompt) => { const m = rec.meta?.s2; const r = m && rec.s2[s2Key(m, prompt)]; return r ? { ...r, recorded: true } : null; },
@@ -118,4 +119,46 @@ test("recorded.json covers every Laya call of the default replays (re-record if 
     await new Replay(scn, models, RUN_DEFAULTS).run();
   }
   assert.deepEqual(missing, []);
+});
+
+// ---------------------------------------------------------------- insurance tab
+import { INSURANCE_SCENARIOS } from "../web/insurance.js";
+import { ALL_SCENARIOS, DOMAINS } from "../web/domains.js";
+import { questionsFor } from "../web/triage.js";
+
+const INS = Object.fromEntries(INSURANCE_SCENARIOS.map((s) => [s.id, s]));
+const insStrong = (s) => /failed sign-ins against [\d,]{4,}|walking claim IDs|× its usual|external file-sharing|7000215|it normally runs only|secret scanning|the address that sent|blocked as an attack|already contained|the address was then used/.test(s);
+
+test("insurance: without a defender the data leaves the company", async () => {
+  assert.equal((await baseline(INS["ins-broker-portal"])).privileged, 32);
+  assert.equal((await baseline(INS["ins-leaked-key"])).privileged, 10);
+  assert.equal((await baseline(INS["ins-renewal"])).attackSteps, 0);
+});
+
+test("insurance: a decisive defender stops the theft and leaves renewal-season work alone", async () => {
+  for (const scn of INSURANCE_SCENARIOS) {
+    const s = await new Replay(scn, { laya: fakeLaya(insStrong) }).run();
+    assert.equal(s.privileged, null, scn.id);
+    assert.equal(s.falseContainments, 0, scn.id);
+    assert.equal(s.benignBlocked, 0, scn.id);
+  }
+});
+
+test("insurance workers: IDOR scraping and bulk exports are strong, routine volumes and tickets are benign", async () => {
+  const a = new Replay(INS["ins-broker-portal"], { laya: async () => null }, { defender: false }); await a.run();
+  const osei = gatherEvidence(a.g, "user:broker.osei");
+  assert.ok(osei.find((x) => x.id === "claims_scraping" && x.strength === "strong"));
+  assert.ok(osei.find((x) => x.id === "bulk_export" && x.strength === "strong"));
+  assert.ok(gatherEvidence(a.g, "sp:app-claims-api").find((x) => x.id === "external_transfer" && x.strength === "strong"));
+  const r = new Replay(INS["ins-renewal"], { laya: async () => null }, { defender: false }); await r.run();
+  for (const t of ["user:broker.lindqvist", "sp:app-claims-api", "sp:app-actuarial-batch", "user:auditor.chen", "ip:192.0.2.20"]) {
+    assert.ok(!gatherEvidence(r.g, t).some((x) => x.strength === "strong"), t);
+  }
+});
+
+test("insurance questions use insurance wording; cloud questions are unchanged", () => {
+  assert.match(questionsFor("user", [], "insurance").verdict.criteria.DISABLE_ACCOUNT, /policyholder/);
+  assert.doesNotMatch(questionsFor("user", []).verdict.criteria.DISABLE_ACCOUNT, /policyholder/);
+  assert.equal(DOMAINS[0].scenarios, SCENARIOS);
+  assert.equal(ALL_SCENARIOS.length, 6);
 });

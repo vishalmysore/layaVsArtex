@@ -139,3 +139,7 @@ footer { color: var(--muted); font-size: 12px; margin-top: 18px; }
 @media (max-width: 1000px) { .work, .race, .models .mrow, .schemagrid, .scenarios { grid-template-columns: 1fr; } }
 
 .disclaimer { border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: 8px; padding: 8px 12px; background: var(--panel); }
+
+.domtabs { display: flex; gap: 6px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+.dom { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); font-weight: 600; padding: 6px 14px; }
+.dom.on { color: var(--text); border-bottom-color: var(--good); }
