@@ -197,7 +197,8 @@ export class Replay {
     } else {
       for (const s of this.scn.steps) if (s.onBlocked?.id === (step.base || step.id)) this.schedule(s, t + s.onBlocked.min);
       // sessions revoked: the agent knows the password, so it signs in again and retries (once)
-      if (ev.blockCode === "session" && step.actor === ATTACKER && !step.retried) {
+      // (not for a stolen session token: that agent never knew the password)
+      if (ev.blockCode === "session" && step.actor === ATTACKER && !step.retried && !step.noReauth) {
         const reauth = { id: `${step.base || step.id}-reauth`, actor: ATTACKER, type: "signin", user: ev.user || entityName(ev.principal), ip, mfa: "none", priorFails: 0, mitre: ["T1078.004"] };
         this.schedule(reauth, t + 2);
         this.schedule(step, t + 3, { suffix: "-retry", override: { retried: true, ipOf: undefined, ip } });

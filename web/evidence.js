@@ -77,7 +77,7 @@ export function gatherEvidence(g, target) {
     if (gb.length) add("graph_enumeration", "strong", `${fmt(gb[0].requests)} Microsoft Graph requests to ${gb[0].endpoints} different endpoints (users, apps, service principals, role assignments) in ${mins(gb[0].window)}`, gb.map((e) => e.id), ["T1087.004", "T1526"]);
     const gh = evs.filter((e) => e.type === "github" && !e.blocked);
     if (gh.length) add("secret_hunting", "strong", `searched code for "${gh[0].query}" across ${gh[0].searches} repositories and cloned ${gh[0].cloned} in ${mins(gh[0].window)}`, gh.map((e) => e.id), ["T1552.001"]);
-    const blockedSession = evs.filter((e) => e.blocked && e.session);
+    const blockedSession = evs.filter((e) => e.blocked && e.session && !["session_reuse", "config_change"].includes(e.type));
     if (blockedSession.length) add("came_back_after_revoke", "strong", `${blockedSession.length} action${blockedSession.length > 1 ? "s" : ""} failed after the sessions were revoked, and the account signed in again`, blockedSession.map((e) => e.id));
     const pim = evs.filter((e) => e.type === "role_assign" && e.pim && e.ticket);
     if (pim.length) add("pim_with_ticket", "benign", `activated ${pim.map((e) => e.role).join(", ")} through PIM with approval ticket ${pim[0].ticket}`, pim.map((e) => e.id));
@@ -153,12 +153,57 @@ export function gatherEvidence(g, target) {
     if (ticketed.length) add("export_under_ticket", "benign", `exported ${fmt(ticketed[0].records)} ${ticketed[0].unit || "records"} from ${storeName(ticketed[0].store)} under approval ticket ${ticketed[0].ticket}`, ticketed.map((e) => e.id));
   }
 
+  // probes, exploits, stolen sessions and admin changes (edge-gateway and web-app domains; no other domain has these events)
+  const total = (arr, k) => arr.reduce((a, e) => a + (e[k] || 0), 0);
+  const assetName = (a) => dir.assets?.[a] || a;
+  const dumpOf = (user) => [...g.events.values()].find((e) => e.type === "probe" && !e.blocked && (e.exposes || []).includes(user));
+  if (kind === "ip") {
+    const known = dir.ips[name]?.known;
+    const pr = evs.filter((e) => e.type === "probe" && !e.blocked);
+    const authorised = pr.filter((e) => known && e.ticket);
+    const hostile = pr.filter((e) => !authorised.includes(e));
+    const scans = hostile.filter((e) => !e.exploit && !e.sqli);
+    if (scans.length) add("vulnerability_scanning", "weak", `${fmt(total(scans, "requests"))} requests to ${fmt(Math.max(...scans.map((e) => e.paths || 0)))} different paths on ${assetName(scans[0].asset)} in ${mins(total(scans, "window"))}, ${fmt(total(scans, "notFound"))} of them not found (automated scanning, which the internet sends all day)`, scans.map((e) => e.id), ["T1595.002"]);
+    const ex = hostile.filter((e) => e.exploit);
+    if (ex.length) add("exploit_attempts", "strong", `${fmt(total(ex, "exploit"))} requests matching the published exploit pattern for ${ex[0].exploitName} on ${assetName(ex[0].asset)}${ex.some((e) => e.leaked) ? ", and the replies contained leaked memory" : ""}`, ex.map((e) => e.id), ["T1190"]);
+    const sq = hostile.filter((e) => e.sqli);
+    const dumped = sq.filter((e) => e.dumped);
+    if (sq.length) add("sql_injection", "strong", `${fmt(total(sq, "sqli"))} requests with SQL-injection payloads to ${assetName(sq[0].asset)}, ${fmt(total(sq, "dbErrors"))} answered with database errors${dumped.length ? `, and ${fmt(total(dumped, "dumped"))} ${dumped[0].dumpUnit || "rows"} came back` : ""}`, sq.map((e) => e.id), ["T1190"]);
+    if (authorised.length) add("authorised_testing", "benign", `the traffic comes from ${ipLabel(dir, name)} under approved ticket ${authorised[0].ticket}${authorised.some((e) => e.exploit || e.sqli) ? ", including the exploit and injection checks the ticket covers" : ""}`, authorised.map((e) => e.id));
+    const pb = evs.filter((e) => e.type === "probe" && e.blocked);
+    if (pb.length) add("probed_after_block", "strong", `${pb.length} more probe${pb.length > 1 ? "s" : ""} arrived after the address was blocked`, pb.map((e) => e.id));
+    const hij = evs.filter((e) => e.type === "session_reuse");
+    if (hij.length) add("stolen_sessions_used", "strong", `gateway sessions of ${[...new Set(hij.map((e) => e.user))].join(", ")} were used from this address${hij.some((e) => e.blocked) ? ` (${hij.filter((e) => e.blocked).length} attempt${hij.filter((e) => e.blocked).length > 1 ? "s" : ""} blocked)` : ""}, although none of them ever signed in here`, hij.map((e) => e.id), ["T1550.004"]);
+    const dIns = evs.filter((e) => e.type === "signin" && !e.blocked && dumpOf(e.user) && !(dir.users[e.user]?.usualIps || []).includes(name));
+    if (dIns.length) add("signin_with_dumped_account", "strong", `${[...new Set(dIns.map((e) => e.user))].join(", ")} signed in from this address ${mins(dIns[0].t - dumpOf(dIns[0].user).t)} after the account table was dumped through SQL injection`, [...dIns.map((e) => e.id), dumpOf(dIns[0].user).id], ["T1110.002", "T1078"]);
+  }
+  if (kind === "user") {
+    const u = dir.users[name] || {};
+    const home = (u.usualIps || [])[0];
+    const hij = evs.filter((e) => e.type === "session_reuse" && !e.blocked);
+    if (hij.length) add("session_hijack", "strong", `a gateway session of this user was used from ${[...new Set(hij.map((e) => `${e.ip} (${ipLabel(dir, e.ip)})`))].join(", ")} with no new sign-in and no MFA prompt${home ? `, while the user works from ${ipLabel(dir, home)}` : ""}`, hij.map((e) => e.id), ["T1550.004"]);
+    const hb = evs.filter((e) => e.type === "session_reuse" && e.blocked);
+    if (hb.length) add("stolen_session_attempt", "strong", `${hb.length} attempt${hb.length > 1 ? "s" : ""} to use this user's gateway session from ${[...new Set(hb.map((e) => e.ip))].join(", ")} failed, with no sign-in from there`, hb.map((e) => e.id), ["T1550.004"]);
+    const d = dumpOf(name);
+    const after = d ? evs.filter((e) => e.type === "signin" && !e.blocked && e.t > d.t && !(u.usualIps || []).includes(e.ip)) : [];
+    if (after.length) add("account_in_dump", "strong", `this account was in the ${d.dumpUnit || "rows"} dumped through SQL injection ${mins(after[0].t - d.t)} earlier, and it then signed in from ${after[0].ip} (${ipLabel(dir, after[0].ip)})`, [d.id, ...after.map((e) => e.id)], ["T1110.002", "T1078"]);
+    const cfg = evs.filter((e) => e.type === "config_change" && e.by === target && !e.blocked);
+    const rogue = cfg.filter((e) => !e.ticket);
+    if (rogue.length) add("change_without_ticket", "strong", `${rogue[0].change}, with no change ticket, from ${rogue[0].ip} (${ipLabel(dir, rogue[0].ip)})`, rogue.map((e) => e.id), rogue[0].mitre || []);
+    const ok = cfg.filter((e) => e.ticket);
+    if (ok.length) add("change_under_ticket", "benign", `${ok[0].change} under change ticket ${ok[0].ticket}, from ${ipLabel(dir, ok[0].ip)}`, ok.map((e) => e.id));
+    const cb = evs.filter((e) => e.type === "config_change" && e.by === target && e.blocked);
+    if (cb.length) add("change_blocked", "strong", `${cb.length} admin change${cb.length > 1 ? "s" : ""} without a ticket ${cb.length > 1 ? "were" : "was"} blocked`, cb.map((e) => e.id));
+  }
+
   // the hunt: links to things the defender already contained (this is what makes containment cascade)
   const contained = (id) => g.nodes.get(id)?.status === "contained";
   if (kind === "ip") {
     const users = evs.filter((e) => !e.blocked && (e.user || e.principal || e.sp)).map((e) => e.user ? "user:" + e.user : e.sp ? "sp:" + e.sp : e.principal);
     const hit = [...new Set(users)].filter(contained);
-    if (hit.length) add("used_by_contained", "strong", `used by ${hit.join(", ")}, which the defender already contained`, evs.filter((e) => !e.blocked).map((e) => e.id).slice(0, 4));
+    // edge-gateway and web-app domains: a stolen session or password says nothing about the real user's own office network
+    const ownNetwork = ["edge", "webapp"].includes(dir.domain) && dir.ips[name]?.known;
+    if (hit.length && !ownNetwork) add("used_by_contained", "strong", `used by ${hit.join(", ")}, which the defender already contained`, evs.filter((e) => !e.blocked).map((e) => e.id).slice(0, 4));
   } else {
     const ips = [...new Set(evs.filter((e) => e.ip && !e.blocked).map((e) => "ip:" + e.ip))].filter(contained);
     if (ips.length) add("used_contained_address", "strong", `used ${ips.map((x) => x.slice(3)).join(", ")}, which was blocked as an attack source`, evs.filter((e) => ips.includes("ip:" + e.ip)).map((e) => e.id));

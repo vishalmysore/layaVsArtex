@@ -129,6 +129,25 @@ export class IncidentGraph {
         this.edge(p, ip, "from", ev);
         break;
       }
+      // edge-gateway and web-app domains (hexstrike.js, pentagi.js)
+      case "probe": {
+        const ip = ent("ip:" + ev.ip);
+        const a = this.touch("asset:" + ev.asset, ev, this.dir.assets?.[ev.asset]?.replace(/^the /, "") || ev.asset).id;
+        this.edge(ip, a, ev.blocked ? "blocked probes" : ev.exploit ? `${fmt(ev.exploit)} exploit attempts` : ev.sqli ? `${fmt(ev.sqli)} SQL injections` : `${fmt(ev.requests)} probe requests`, ev);
+        break;
+      }
+      case "session_reuse": {
+        const u = ent("user:" + ev.user), ip = ent("ip:" + ev.ip);
+        this.edge(u, ip, ev.blocked ? "blocked stolen session" : "stolen session used from", ev);
+        break;
+      }
+      case "config_change": {
+        const by = ent(ev.by);
+        const a = this.touch("asset:" + ev.asset, ev, this.dir.assets?.[ev.asset]?.replace(/^the /, "") || ev.asset).id;
+        this.edge(by, a, ev.blocked ? "blocked change" : ev.ticket ? `changed (${ev.ticket})` : "changed, no ticket", ev);
+        if (ev.ip) this.edge(by, ent("ip:" + ev.ip), "from", ev);
+        break;
+      }
       default: break;
     }
     return [...touched];

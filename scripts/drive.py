@@ -3,7 +3,8 @@
     pip install playwright
     python serve.py 5194                       # in another terminal
     python scripts/drive.py probe   [--s2 MODEL] [--variant q4e8] [--backend webgpu]   # print every decision
-    python scripts/drive.py record  [--s2 MODEL]                                       # sweep settings -> web/recorded.json
+    python scripts/drive.py record  [--s2 MODEL] [--domains hexstrike,pentagi]          # sweep settings -> web/recorded.json
+                                                                                       # (--domains: only those tabs; shipped answers are kept)
     python scripts/drive.py js FILE.js                                                 # run an async function body in the page
 
 Uses an installed Chrome with WebGPU and a persistent profile at a SHORT path (Cache Storage fails under long paths
@@ -31,8 +32,9 @@ LOAD = """async ({ variant, backend, s2 }) => {
   return { laya: MD.M.info, s2: MD.M.s2?.model || null };
 }"""
 
-PROBE = """async ({ sweep }) => {
-  const { ALL_SCENARIOS: SCENARIOS } = await import("./domains.js");
+PROBE = """async ({ sweep, only }) => {
+  const { ALL_SCENARIOS, domainOf } = await import("./domains.js");
+  const SCENARIOS = only ? ALL_SCENARIOS.filter((s) => only.includes(domainOf(s).id)) : ALL_SCENARIOS;
   const { Replay } = await import("./engine.js");
   const L = window.__lva, MD = L.MD;
   const out = [];
@@ -81,7 +83,7 @@ with sync_playwright() as p:
     print("loading models…", flush=True)
     print(run_job(page, LOAD, {"variant": VARIANT, "backend": BACKEND, "s2": S2}, every=15))
     sweep = SWEEP_RECORD if cmd == "record" else SWEEP_PROBE
-    res = run_job(page, PROBE, {"sweep": sweep}, every=20)
+    res = run_job(page, PROBE, {"sweep": sweep, "only": opt("--domains") and opt("--domains").split(",")}, every=20)
     (ROOT / ".cache").mkdir(exist_ok=True)
     (ROOT / ".cache" / f"{cmd}.json").write_text(json.dumps(res["out"], indent=1))
     if cmd == "record":

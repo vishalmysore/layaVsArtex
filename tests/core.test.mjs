@@ -160,5 +160,50 @@ test("insurance questions use insurance wording; cloud questions are unchanged",
   assert.match(questionsFor("user", [], "insurance").verdict.criteria.DISABLE_ACCOUNT, /policyholder/);
   assert.doesNotMatch(questionsFor("user", []).verdict.criteria.DISABLE_ACCOUNT, /policyholder/);
   assert.equal(DOMAINS[0].scenarios, SCENARIOS);
-  assert.equal(ALL_SCENARIOS.length, 6);
+  assert.equal(ALL_SCENARIOS.length, 10);
+});
+
+// ---------------------------------------------------------------- HexStrike (edge gateway) and PentAGI (web app) tabs
+import { HEXSTRIKE_SCENARIOS } from "../web/hexstrike.js";
+import { PENTAGI_SCENARIOS } from "../web/pentagi.js";
+
+const HX = Object.fromEntries([...HEXSTRIKE_SCENARIOS, ...PENTAGI_SCENARIOS].map((s) => [s.id, s]));
+const edgeStrong = (s) => /exploit pattern|SQL-injection payloads to|gateway session of this user|dumped through|no change ticket|attempts? to use this user|blocked as an attack|were used from this address/.test(s);
+
+test("hexstrike/pentagi: without a defender the agent takes the gateway and plants a web shell", async () => {
+  assert.equal((await baseline(HX["hx-day-one"])).privileged, 13);
+  assert.equal((await baseline(HX["pa-sqli-shell"])).privileged, 12);
+  assert.equal((await baseline(HX["hx-patch-night"])).attackSteps, 0);
+  assert.equal((await baseline(HX["pa-pentest-week"])).attackSteps, 0);
+});
+
+test("hexstrike/pentagi: a decisive defender stops both agents and leaves approved testing alone", async () => {
+  for (const scn of Object.values(HX)) {
+    const s = await new Replay(scn, { laya: fakeLaya(edgeStrong) }).run();
+    assert.equal(s.privileged, null, scn.id);
+    assert.equal(s.falseContainments, 0, scn.id);
+    assert.equal(s.benignBlocked, 0, scn.id);
+  }
+});
+
+test("hexstrike/pentagi workers: exploits, injection and stolen sessions are strong; scans are weak; tickets are benign", async () => {
+  const a = new Replay(HX["hx-day-one"], { laya: async () => null }, { defender: false }); await a.run();
+  const scanner = gatherEvidence(a.g, "ip:203.0.113.91");
+  assert.ok(scanner.find((x) => x.id === "exploit_attempts" && x.strength === "strong"));
+  assert.ok(scanner.find((x) => x.id === "vulnerability_scanning" && x.strength === "weak"));
+  assert.ok(gatherEvidence(a.g, "user:m.haddad").find((x) => x.id === "session_hijack" && x.strength === "strong"));
+  assert.ok(!gatherEvidence(a.g, "ip:203.0.113.15").some((x) => x.strength === "strong"), "background scanner");
+  const p = new Replay(HX["pa-sqli-shell"], { laya: async () => null }, { defender: false }); await p.run();
+  assert.ok(gatherEvidence(p.g, "user:admin.patel").find((x) => x.id === "account_in_dump" && x.strength === "strong"));
+  assert.ok(gatherEvidence(p.g, "ip:203.0.113.102").find((x) => x.id === "signin_with_dumped_account"));
+  for (const id of ["hx-patch-night", "pa-pentest-week"]) {
+    const r = new Replay(HX[id], { laya: async () => null }, { defender: false }); await r.run();
+    for (const n of r.g.entities()) assert.ok(!gatherEvidence(r.g, n.id).some((x) => x.strength === "strong"), `${id} ${n.id}`);
+  }
+});
+
+test("a stolen session token is not followed by a password sign-in when revoked", async () => {
+  const r = new Replay(HX["hx-day-one"], { laya: fakeLaya((s) => /gateway session of this user/.test(s) && /it\.admin/.test(s)) });
+  await r.run();
+  assert.ok(![...r.g.events.values()].some((e) => /-reauth$/.test(e.step || "")));
 });

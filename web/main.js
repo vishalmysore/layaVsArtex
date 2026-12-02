@@ -12,7 +12,7 @@ const fmtT = (m) => { if (m == null) return "–"; const s = Math.round(m * 60);
 const fmtM = (m) => (m == null ? "–" : m < 1 ? `${Math.round(m * 60)} s` : `${Math.floor(m / 60) ? Math.floor(m / 60) + " h " : ""}${Math.round(m % 60)} min`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const BLOCK_TEXT = { 53003: "blocked by Conditional Access (53003)", 50057: "account disabled (50057)", 50076: "MFA required, not completed (50076)", 7000112: "application disabled (7000112)", 7000215: "invalid client secret (7000215)", session: "session revoked" };
-const STEP_LABEL = { spray: "Spray", signin: "Foothold", graph_burst: "Graph recon", github: "Secret hunt", sp_fail: "Secret tries", sp_signin: "App sign-in", kv_read: "Vault read", cred_add: "Own credential", role_assign: "Global Admin", api_scrape: "Claims scrape", data_export: "Bulk export" };
+const STEP_LABEL = { spray: "Spray", signin: "Foothold", graph_burst: "Graph recon", github: "Secret hunt", sp_fail: "Secret tries", sp_signin: "App sign-in", kv_read: "Vault read", cred_add: "Own credential", role_assign: "Global Admin", api_scrape: "Claims scrape", data_export: "Bulk export", probe: "Probe", session_reuse: "Session hijack", config_change: "Admin change" };
 // per-scenario wording for the attacker's goal (the cloud scenarios keep the original "Global Admin" text)
 const goalOf = (scn) => scn.goalLabel || "Global Admin";
 const preventedOf = (scn) => scn.preventedText || "Privileged access prevented";
@@ -96,6 +96,7 @@ function initCy() {
       { selector: "node[kind='role']", style: { shape: "star", "background-color": "#eab308" } },
       { selector: "node[kind='org']", style: { shape: "round-rectangle", width: 40, height: 28 } },
       { selector: "node[kind='store']", style: { shape: "barrel", "background-color": "#14b8a6", width: 30, height: 28 } },
+      { selector: "node[kind='asset']", style: { shape: "round-rectangle", "background-color": "#f59e0b", width: 44, height: 30 } },
       { selector: "node[kind='ext']", style: { shape: "diamond", "background-color": "#f87171", width: 30, height: 30 } },
       { selector: "node.monitor", style: { "border-color": "#fbbf24", "border-width": 3 } },
       { selector: "node.flagged", style: { "border-color": "#fb923c", "border-width": 3, "border-style": "dashed" } },
@@ -145,7 +146,7 @@ function pulse(id) { const el = S.cy.$id(id); el.addClass("pulse"); setTimeout((
 
 // ------------------------------------------------------------------ panels
 function logRow(ev) {
-  const src = { spray: "Entra sign-in logs", signin: "Entra sign-in logs", graph_burst: "Graph activity logs", github: "GitHub audit log", secret_alert: "GitHub secret scanning", sp_fail: "Entra SP sign-ins", sp_signin: "Entra SP sign-ins", kv_read: "Key Vault diagnostics", cred_add: "Entra audit log", role_assign: "Entra audit log", api_scrape: "Claims API gateway logs", data_export: ev.dest ? "Egress proxy logs" : "Data store audit logs" }[ev.type];
+  const src = { spray: "Entra sign-in logs", signin: "Entra sign-in logs", graph_burst: "Graph activity logs", github: "GitHub audit log", secret_alert: "GitHub secret scanning", sp_fail: "Entra SP sign-ins", sp_signin: "Entra SP sign-ins", kv_read: "Key Vault diagnostics", cred_add: "Entra audit log", role_assign: "Entra audit log", api_scrape: "Claims API gateway logs", data_export: ev.dest ? "Egress proxy logs" : "Data store audit logs", probe: ev.asset === "vpn-gateway" ? "Gateway access logs" : "Web server / WAF logs", session_reuse: "Gateway session logs", config_change: "Admin audit log" }[ev.type];
   const fmt = (n) => Number(n).toLocaleString("en-US");
   const txt = {
     spray: () => `${fmt(ev.fails)} failed sign-ins from ${ev.ip} against ${fmt(ev.accounts)} accounts in ${ev.window} min (peak ${fmt(ev.peak)}/min)`,
@@ -159,6 +160,9 @@ function logRow(ev) {
     cred_add: () => `${ev.by} added a client secret to ${ev.app}${ev.ticket ? ` (ticket ${ev.ticket})` : ""}`,
     role_assign: () => `${ev.by} → ${ev.target}: ${ev.role}${ev.pim ? " via PIM" : ""}${ev.ticket ? ` (ticket ${ev.ticket})` : ""}`,
     api_scrape: () => `${ev.principal} made ${fmt(ev.requests)} claims-API requests from ${ev.ip}${ev.sequential ? " walking claim IDs" : ""}: ${fmt(ev.notFound)} not found${ev.foreign ? `, ${fmt(ev.foreign)} other customers' records returned` : ""}${ev.ticket ? ` (release ${ev.ticket})` : ""}`,
+    probe: () => `${ev.ip} sent ${fmt(ev.requests)} requests to ${ev.asset}${ev.paths > 3 ? ` (${fmt(ev.paths)} paths, ${fmt(ev.notFound || 0)} not found)` : ""}${ev.exploit ? `: ${fmt(ev.exploit)} match the ${ev.exploitName} exploit pattern${ev.leaked ? ", replies leak memory" : ""}` : ""}${ev.sqli ? `: ${fmt(ev.sqli)} SQL-injection payloads, ${fmt(ev.dbErrors)} database errors${ev.dumped ? `, ${fmt(ev.dumped)} rows returned` : ""}` : ""}${ev.ticket ? ` (ticket ${ev.ticket})` : ""}`,
+    session_reuse: () => `gateway session of ${ev.user} used from ${ev.ip}, no sign-in`,
+    config_change: () => `${ev.by} from ${ev.ip}: ${ev.change}${ev.ticket ? ` (ticket ${ev.ticket})` : ""}`,
     data_export: () => (ev.dest ? `${ev.principal} sent ${fmt(ev.mb)} MB from ${ev.store} to ${ev.dest}` : `${ev.principal} exported ${fmt(ev.records)} ${ev.unit || "records"} from ${ev.store}${ev.ticket ? ` (ticket ${ev.ticket})` : ""}`),
   }[ev.type]();
   const res = ev.blocked ? BLOCK_TEXT[ev.blockCode] || "blocked" : ev.type === "sp_fail" ? "failed" : "succeeded";
@@ -301,7 +305,7 @@ function newReplay() {
   S.replay = new Replay(S.scn, MD.models(), {
     ...settings(),
     onTick: async (kind, x) => {
-      if (kind === "event") { logRow(x); syncGraph(); for (const id of [x.ip && "ip:" + x.ip, x.user && "user:" + x.user, x.sp && "sp:" + x.sp, x.principal].filter(Boolean)) pulse(id); }
+      if (kind === "event") { logRow(x); syncGraph(); for (const id of [x.ip && "ip:" + x.ip, x.user && "user:" + x.user, x.sp && "sp:" + x.sp, x.principal, x.by].filter(Boolean)) pulse(id); }
       if (kind === "decision") { feedAdd(x); syncGraph(); }
       if (kind === "analyst") { feedUpdate(x); syncGraph(); }
       plannerSync(); raceSync(); reportSync();

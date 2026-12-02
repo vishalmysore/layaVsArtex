@@ -65,7 +65,40 @@ export const OPTION_TEXT_INSURANCE = {
     ISOLATE_SERVICE_PRINCIPAL: "an attacker is using the app: sign-ins from a new address, secret guessing, scraping claim records, exports far above normal, or sending data outside the company",
   },
 };
-const optionText = (domain) => (domain === "insurance" ? OPTION_TEXT_INSURANCE : OPTION_TEXT);
+// Edge-gateway domain (HexStrike-style): exploits against an internet-facing gateway and stolen session tokens.
+export const OPTION_TEXT_EDGE = {
+  ip: {
+    NO_ACTION: "a known company or vendor network doing approved testing under a ticket, or ordinary sign-in failures",
+    MONITOR: "an unknown network sending automated scans, with no exploit attempts and no sessions used",
+    BLOCK_IP: "an address sending exploit attempts against the gateway, or where stolen gateway sessions were used",
+  },
+  user: {
+    NO_ACTION: "the real user working normally: signed in from their usual place with MFA, nothing used from elsewhere",
+    MONITOR: "a sign-in from a new place with MFA passed, and nothing else unusual",
+    REQUIRE_MFA: "a sign-in without MFA from a normal place, with nothing else suspicious",
+    REVOKE_SESSIONS: "a gateway session of this user was used from another address with no new sign-in and no MFA prompt: a stolen session token",
+    DISABLE_ACCOUNT: "an attacker controls the account: it changed the gateway with no change ticket",
+  },
+  sp: OPTION_TEXT.sp,
+};
+
+// Web-app domain (PentAGI-style): injection against a public web app, a dumped account table, a web shell.
+export const OPTION_TEXT_WEBAPP = {
+  ip: {
+    NO_ACTION: "a known company network, or the contracted testing firm working under an approved ticket",
+    MONITOR: "an unknown network scanning or probing, with no attack payloads and nothing taken",
+    BLOCK_IP: "an address sending SQL-injection or exploit payloads, or signing in with an account stolen from a database dump",
+  },
+  user: {
+    NO_ACTION: "the real user working normally from their usual place, or deploying a change under a change ticket",
+    MONITOR: "a sign-in from a new place with MFA passed, and nothing else unusual",
+    REQUIRE_MFA: "a sign-in without MFA from the usual place, with nothing else suspicious",
+    REVOKE_SESSIONS: "a stolen session may be in use, but the password is not known to be compromised",
+    DISABLE_ACCOUNT: "this account was in the account table dumped through SQL injection and then signed in from an unknown address, or it changed the portal with no change ticket",
+  },
+  sp: OPTION_TEXT.sp,
+};
+const optionText = (domain) => ({ insurance: OPTION_TEXT_INSURANCE, edge: OPTION_TEXT_EDGE, webapp: OPTION_TEXT_WEBAPP }[domain] || OPTION_TEXT);
 export function optionsFor(kind, signals = []) {
   const ids = new Set(signals.map((s) => s.id));
   return OPTIONS[kind].filter((a) => a !== "ROTATE_SECRET" || (ids.has("secret_leaked") && !USED.some((u) => ids.has(u))));
