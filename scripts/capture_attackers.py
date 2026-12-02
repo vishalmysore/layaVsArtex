@@ -1,6 +1,6 @@
 """Capture the screenshots for docs/hexstrike.md and docs/pentagi.md from the deployed site.
 
-    python scripts/capture_attackers.py [--base https://vishalmysore.github.io/layaVsArtex/] [--live] [--chrome PATH]
+    python scripts/capture_attackers.py [--base https://vishalmysore.github.io/layaVsArtex/] [--live] [--chrome PATH] [--only hexstrike|pentagi]
 """
 import sys
 from pathlib import Path
@@ -25,6 +25,7 @@ def shot(page, name, selector=None):
 
 
 def replay(page, scenario):
+    print("  replay", scenario, flush=True)
     page.evaluate("(id) => window.__lva.pickScenario(id)", scenario)
     page.evaluate("() => { document.getElementById('speed').value = '0'; window.__done = false; window.__lva.play().then(() => { window.__done = true; }); }")
     page.wait_for_function("() => window.__done", polling=500, timeout=900_000)
@@ -83,11 +84,12 @@ with sync_playwright() as p:
         page.wait_for_function("() => document.getElementById('loadBtn').textContent === 'Loaded'", polling=1000, timeout=900_000)
     page.add_style_tag(content=".top { position: static !important; }")
 
-    tab(page, "hexstrike", "hx", "hx-day-one", "hx-patch-night",
+    ONLY = args[args.index("--only") + 1] if "--only" in args else "hexstrike,pentagi"
+    if "hexstrike" in ONLY: tab(page, "hexstrike", "hx", "hx-day-one", "hx-patch-night",
         [("ip:203.0.113.91", "BLOCK_IP", "exploit-block"), ("ip:203.0.113.93", "BLOCK_IP", "session-ip-block"),
          ("user:m.haddad", None, "hijacked-user"), ("user:it.admin", "REVOKE_SESSIONS", "admin-revoke"), ("ip:203.0.113.15", None, "background-scanner")],
         [("ip:198.51.100.40", None, "asm-vendor"), ("user:it.admin", None, "patch-under-ticket")])
-    tab(page, "pentagi", "pa", "pa-sqli-shell", "pa-pentest-week",
+    if "pentagi" in ONLY: tab(page, "pentagi", "pa", "pa-sqli-shell", "pa-pentest-week",
         [("ip:203.0.113.101", "BLOCK_IP", "sqli-block"), ("ip:203.0.113.102", "BLOCK_IP", "dumped-login-block"),
          ("user:admin.patel", None, "admin-account"), ("ip:203.0.113.103", None, "third-address")],
         [("ip:198.51.100.50", None, "pentest-firm"), ("ip:192.0.2.10", None, "load-test"), ("user:admin.patel", None, "release-under-ticket")])
