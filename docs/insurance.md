@@ -107,7 +107,7 @@ Settings: gate τ = 0.30, analyst answers in 30 minutes, small LLM on for held c
 
 - Everything is synthetic, and the scenarios are small (34 decisions at default settings). The numbers show the mechanism, not production accuracy.
 - "Usual volume" is hard-coded per identity here. A real deployment would learn baselines from history, per season.
-- The 421M model was chosen so the demo runs in a browser. A bigger decision model, or one fine-tuned on insurance security events, fits the same loop and would give better-calibrated confidence. The guardrails stay the same.
+- The demo runs a browser build of an earlier Laya checkpoint, chosen so everything runs in a browser. Laya has been updated since, and the confidence numbers here describe the older build. A newer build, or a decision model fine-tuned on insurance security events, fits the same loop with the gate threshold re-tuned; the guardrails stay the same.
 - Nothing acts on a real system yet. Wiring the actions to an identity provider, an API gateway and a data platform is the next step, with the same validator in front.
 
 ## Try it

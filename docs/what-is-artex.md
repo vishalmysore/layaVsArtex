@@ -214,6 +214,6 @@ Open http://localhost:5194. `npm test` runs the unit tests. The scenarios are in
 - The basics still win: MFA with no exclusions, no secrets in code, least privilege, PIM, and behaviour-based detection.
 - Deception is especially effective against agents.
 - Response has to be fast, and it can be safe when the AI chooses from a closed list, every decision cites real evidence, and anything irreversible goes to a person.
-- The demo uses a 421M model only so it fits in a browser. A bigger decision model plugs into the same loop and would give better-calibrated confidence; the guardrails stay the same.
+- The demo runs a browser build of an earlier Laya checkpoint so it fits in a browser. Laya has been updated since; a newer build or a bigger decision model plugs into the same loop with the gate threshold re-tuned, and the guardrails stay the same.
 
 *Sources: Microsoft Threat Intelligence, "What defenders need to know about ARTEX" (Microsoft Security Blog, 25 November 2026). Laya typed-decisions model by ConvAI Innovations (Apache-2.0); System 2 via WebLLM. Demo and code: https://github.com/vishalmysore/layaVsArtex. Educational project, synthetic data only.*

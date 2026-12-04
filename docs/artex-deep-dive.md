@@ -127,7 +127,7 @@ The model never invents a fact. It only weighs the facts the workers found. That
 
 ## 6. Laya: two typed questions
 
-Laya is a 421M-parameter encoder built on ModernBERT-large. It runs as an int4 ONNX model on WebGPU in the browser, and answers typed questions instead of generating text. For each intent it gets the state (the evidence written as plain sentences) and two questions:
+Laya is a 421M-parameter encoder built on ModernBERT-large by ConvAI Innovations. The demo runs a browser build of an earlier Laya checkpoint (int4 ONNX on WebGPU). Laya itself has been updated since, and the browser build has not caught up yet. It answers typed questions instead of generating text. For each intent it gets the state (the evidence written as plain sentences) and two questions:
 
 ```js
 verdict: {
@@ -168,13 +168,13 @@ if (blastOf(action, target, dir) === "high") r.push(`${action} on ${target} has 
 
 | Parameter | Default | Why |
 |---|---|---|
-| τ | 0.30 | Laya's probabilities on this checkpoint are compressed (a right answer among 3 to 5 options reads 0.3 to 0.65), so τ sits just above chance |
+| τ | 0.30 | on the browser build used here, probabilities are compressed (a right answer among 3 to 5 options reads 0.3 to 0.65), so τ sits just above chance |
 | hostileLo | 0.35 | containing something the cross-check thinks is innocent is a disagreement |
 | hostileHi | 0.75 | leaving alone something the cross-check thinks is hostile is a disagreement |
 | irreversible | always held | rotating a secret or disabling an account cannot be undone automatically |
 | high blast radius | always held | blocking a company network or isolating a shared app affects many people |
 
-τ alone is a weak safeguard on a model this small. Wrong containments are stopped by the cross-check, the validator and the blast-radius rule together, not by one number.
+τ alone is a weak safeguard with probabilities this compressed. Wrong containments are stopped by the cross-check, the validator and the blast-radius rule together, not by one number.
 
 The gate decides who wins the race. With System 2 off and the analyst at 30 minutes, here is the five-minute leaked-secret attack as τ rises and Laya is allowed to act on less and less:
 
@@ -254,7 +254,7 @@ Laya's proposals matched the ground truth on 37 of 39 cloud decisions, and the t
 
 ## 12. Where this design is weak
 
-- **Laya is small, and its confidence is compressed.** τ sits just above chance, so the safety comes from the cross-check, the validator and the blast-radius rule. A larger decision model would likely give better-calibrated probabilities. It drops into the same loop.
+- **The browser build lags behind Laya.** The demo uses a browser conversion of an earlier Laya checkpoint, and on that build the confidence is compressed, so τ sits just above chance and the safety comes from the cross-check, the validator and the blast-radius rule. Laya itself has been updated since; the numbers here describe the older build, not the current model. A newer build, or any other decision model, drops into the same loop, and the gate threshold would need re-tuning against its probabilities.
 - **Option wording matters.** Rewording one option can fix one scenario and break another, so every wording change needs every scenario re-checked.
 - **The right fix is not always the reversible one.** Revoking sessions does nothing against an attacker who knows the password. Disabling the account is correct, and by design it waits for a person.
 - **The attacker is scripted.** A real agent can be more creative than a reactive script. The point of the demo is the defender's loop, not a faithful copy of ARTEX.

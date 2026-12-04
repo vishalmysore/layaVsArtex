@@ -10,7 +10,7 @@ Live demo: https://vishalmysore.github.io/layaVsArtex/ · Code: https://github.c
 
 > **Disclaimer.** This is an educational project and a research demo, not a security product. It runs on synthetic data only, contains no attack tooling, is not connected to any real tenant, and is not affiliated with or endorsed by Microsoft or ConvAI Innovations. Do not use it to make real security decisions.
 >
-> **About the model.** The decision model here is Laya, a 421M-parameter typed-decision encoder built by [ConvAI Innovations](https://huggingface.co/convaiinnovations/laya-typed-decisions) ([source](https://github.com/NandhaKishorM/laya), Apache-2.0), on top of ModernBERT-large by Answer.AI and LightOn. I use it because it is small enough to run in a browser tab. Nothing in the design depends on that size: the same loop works with a bigger decision model, such as a larger encoder fine-tuned on security triage or a larger LLM constrained to the same schema, and a bigger model would most likely give sharper, better-calibrated confidence. The validator, the closed action set and the reversibility rules stay the same whichever model sits in the middle.
+> **About the model.** The decision model here is Laya, a 421M-parameter typed-decision encoder built by [ConvAI Innovations](https://huggingface.co/convaiinnovations/laya-typed-decisions) ([source](https://github.com/NandhaKishorM/laya), Apache-2.0), on top of ModernBERT-large by Answer.AI and LightOn. It is small enough to run in a browser tab. The demo runs a browser build of an earlier Laya checkpoint; Laya itself has been updated since, and the browser build has not caught up yet, so the confidence numbers here describe that older build, not the current model. Nothing in the design depends on one checkpoint: a newer Laya build, a larger encoder fine-tuned on security triage, or a larger LLM constrained to the same schema plugs into the same loop, with the gate threshold re-tuned to its probabilities. The validator, the closed action set and the reversibility rules stay the same whichever model sits in the middle.
 
 ## The problem
 
@@ -108,7 +108,7 @@ At T+0 the secret-scanning alert arrives. Laya proposes ROTATE_SECRET, the textb
 
 ![The isolate decision](https://raw.githubusercontent.com/vishalmysore/layaVsArtex/main/docs/images/11b-leaked-isolate-card.png)
 
-Note the confidence: p = 0.40. Laya's probabilities on this checkpoint are compressed; a right answer among four options typically reads 0.3 to 0.65. That is why the default threshold is 0.30, and why the safety of the system does not rest on that number alone. The cross-check, the validator and the reversibility rules are what stop a bad call.
+Note the confidence: p = 0.40. On the older browser build of Laya used here, the probabilities are compressed; a right answer among four options typically reads 0.3 to 0.65. That is why the default threshold is 0.30, and why the safety of the system does not rest on that number alone. The cross-check, the validator and the reversibility rules are what stop a bad call.
 
 ## Scenario 3: a busy Monday with no attacker
 
@@ -169,7 +169,7 @@ The bottom of the page has a playground. Take a valid decision and remove the ev
 
 - The data is synthetic and the scenarios are small (39 decisions at default settings). The numbers show the mechanism, not production accuracy.
 - The simulated analyst always knows the right answer, which flatters the human-only rows; real triage is slower and noisier.
-- Laya's probabilities are compressed, so the threshold had to be set close to chance. The safety comes from the validator and the gating rules, which is the point, but a bigger decision model than 421M, or one fine-tuned on security decisions, would give a more useful confidence. The 421M size was chosen so the demo runs in a browser, not because the approach needs a small model.
+- The demo runs a browser build of an earlier Laya checkpoint. On that build the probabilities are compressed, so the threshold had to be set close to chance and the safety comes from the validator and the gating rules. Laya has been updated since; a newer build, or a decision model fine-tuned on security decisions, drops into the same loop with the threshold re-tuned.
 - The workers' strong and weak rules are hand-written. A real deployment would build them from the detections it already trusts (Entra ID Protection, Defender alerts) rather than from scratch.
 - Nothing is wired to a real tenant. Applying the actions through Microsoft Graph would be the next step, with the same validator in front of it.
 

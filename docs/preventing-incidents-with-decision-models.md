@@ -94,9 +94,9 @@ All runs use synthetic logs, with the decision model running live in the browser
 - **Teams that cannot staff a 24/7 SOC:** reversible containment runs at night, and the morning review sees exactly what was done and why.
 - **Testing your own playbooks:** replaying an attack and moving the threshold or the analyst speed shows the trade-off in numbers instead of a tabletop exercise.
 
-## A bigger model fits the same loop
+## A newer or bigger model fits the same loop
 
-The demo uses a 421M model only because it fits in a browser tab. Its probabilities are compressed (a right answer often reads 0.3 to 0.65), which is why the safety comes from the guardrails rather than the confidence score. Nothing in the design depends on that size. A larger encoder fine-tuned on security triage, or a larger LLM constrained to the same schema, plugs into the same loop and would give sharper, better-calibrated confidence. The closed action set, the evidence rules, the validator and the reversibility gate stay exactly the same.
+The demo runs a browser build of an earlier Laya checkpoint because it fits in a browser tab. On that build the probabilities are compressed (a right answer often reads 0.3 to 0.65), which is why the safety comes from the guardrails rather than the confidence score. Laya itself has been updated since, and the browser build has not caught up yet, so these numbers describe the older build, not the current model. Nothing in the design depends on one checkpoint. A newer Laya build, a larger encoder fine-tuned on security triage, or a larger LLM constrained to the same schema plugs into the same loop, with the gate threshold re-tuned to its probabilities. The closed action set, the evidence rules, the validator and the reversibility gate stay exactly the same.
 
 ## Limits
 
