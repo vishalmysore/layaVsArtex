@@ -57,7 +57,7 @@ export class Replay {
     this.applied = [];    // { t, decision, by, action, target }
     this.nEvent = 0; this.nIntent = 0; this.stepEvent = new Map();
     this.t = 0; this.busy = 0; this.done = false;
-    this.pipe = scn.pipeline ? new LogPipeline(scn.directory, { onBatch: this.o.onBatch }) : null;
+    this.pipe = scn.pipeline ? new LogPipeline(scn.directory, { onBatch: this.o.onBatch, seed: this.o.logSeed ?? 1 }) : null;
     for (const s of scn.steps) if (s.at !== undefined) this.schedule(s, s.at);
   }
 

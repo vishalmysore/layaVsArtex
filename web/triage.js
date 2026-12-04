@@ -10,7 +10,8 @@ import { ACTIONS, OPTIONS, ALLOWED, KINDS, blastOf, validateDecision, entityKind
 import { gatherEvidence, stateText } from "./evidence.js";
 
 export const GATE_DEFAULTS = {
-  // Laya's probabilities are compressed on this checkpoint (a right answer among 3-5 options reads 0.3-0.65), so the
+  // On the browser build of the earlier Laya checkpoint used here, probabilities are compressed (a right answer among
+  // 3-5 options reads 0.3-0.65; re-tune for a newer build), so the
   // threshold sits just above chance for 3-4 options. Wrong containments are stopped by the cross-check, the validator
   // (containment needs a strong signal) and the blast-radius rule, not by this number alone.
   tau: 0.3,        // p(chosen action) needed to act without a second opinion

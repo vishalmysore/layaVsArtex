@@ -24,7 +24,7 @@ window.__lva = { S, MD };
 // ------------------------------------------------------------------ settings
 function settings() {
   const a = $("analyst").value;
-  return { ...RUN_DEFAULTS, tau: Number($("tau").value) > 1 ? 1.01 : Number($("tau").value) /* last slider stop = never */, analystDelay: a === "none" ? null : Number(a), useS2: $("useS2").checked };
+  return { ...RUN_DEFAULTS, tau: Number($("tau").value) > 1 ? 1.01 : Number($("tau").value) /* last slider stop = never */, analystDelay: a === "none" ? null : Number(a), useS2: $("useS2").checked, logSeed: Math.max(1, Math.floor(Number($("logSeed").value)) || 1) };
 }
 
 // ------------------------------------------------------------------ models
@@ -311,7 +311,7 @@ function pipeRender(b) {
   $("pJoin").querySelector(".pbody").innerHTML = `<ul>${b.facts.map((f) => `<li class="${/⨝|exposes/.test(f) ? "key" : ""}">${esc(f)}</li>`).join("")}</ul>`;
   const { actor, label, mitre, step, base, session, noReauth, retried, ...seen } = b.ev;
   $("pOut").querySelector(".pbody").innerHTML = `<pre>${esc(JSON.stringify(seen, null, 1))}</pre>`;
-  $("pipeTotals").textContent = `${fmt(b.totals.web.lines + b.totals.app.lines + b.totals.db.lines)} raw lines → ${fmt(b.totals.events)} events`;
+  $("pipeTotals").textContent = `Seed ${b.seed}: ${fmt(b.totals.web.lines + b.totals.app.lines + b.totals.db.lines)} raw lines → ${fmt(b.totals.events)} events`;
   [...document.querySelectorAll("#pipe .psrc, #pipe .pstage")].forEach((el, i) => { el.classList.remove("pulse"); void el.offsetWidth; el.style.setProperty("--d", `${(i < 3 ? 0 : (i - 2) * 0.18).toFixed(2)}s`); el.classList.add("pulse"); });
 }
 
@@ -459,12 +459,14 @@ async function boot() {
   document.querySelectorAll(".dom").forEach((b) => (b.onclick = () => { if (!S.running) renderDomain(b.dataset.id, true); }));
   $("tau").oninput = () => ($("tauOut").textContent = Number($("tau").value) > 1 ? "never" : Number($("tau").value).toFixed(2));
   // settings apply to the next replay, so clear the finished one: otherwise the clocks still show the old settings
-  for (const id of ["tau", "analyst", "useS2"]) $(id).addEventListener("change", () => { if (!S.running) reset(); });
+  for (const id of ["tau", "analyst", "useS2", "logSeed"]) $(id).addEventListener("change", () => { if (!S.running) reset(); });
+  $("reseedBtn").onclick = () => { if (S.running) return; $("logSeed").value = 1 + Math.floor(Math.random() * 999999); reset(); };
   $("playBtn").onclick = play; $("stepBtn").onclick = stepOnce; $("resetBtn").onclick = reset;
   $("scoreBtn").onclick = renderScore;
   document.querySelectorAll("#tabbar button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
   for (const s of ALL_SCENARIOS) S.base[s.id] = await baseline(s);
   const q = new URLSearchParams(location.search);
+  if (Number(q.get("seed")) >= 1) $("logSeed").value = Math.floor(Number(q.get("seed")));
   if (ANY_SCENARIO[q.get("scenario")]) pickScenario(q.get("scenario"));
   else renderDomain(DOMAIN[q.get("domain")] ? q.get("domain") : DOMAINS[0].id, true);
   await MD.loadRecorded();

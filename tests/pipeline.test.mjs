@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { Replay, RUN_DEFAULTS } from "../web/engine.js";
 import { PENTAGI_SCENARIOS, PIPELINE_SCENARIOS } from "../web/pentagi.js";
-import { LogPipeline, PARSERS, renderRaw } from "../web/pipeline.js";
+import { LogPipeline, PARSERS, renderRaw, seeded } from "../web/pipeline.js";
 import { layaKey, s2Key } from "../web/keys.js";
 
 const rec = JSON.parse(fs.readFileSync(new URL("../web/recorded.json", import.meta.url), "utf8"));
@@ -13,10 +13,10 @@ const models = {
 };
 const strip = (ev) => Object.fromEntries(Object.entries(ev).filter(([k]) => k !== "id"));
 
-test("pipeline: every event rebuilt from raw lines equals the scenario's own event", async () => {
-  for (const [i, scn] of PIPELINE_SCENARIOS.entries()) {
+test("pipeline: for any log seed, every event rebuilt from raw lines equals the scenario's own event", async () => {
+  for (const seed of [1, 2, 3, 42, 777, 2026, 90210, 123456789]) for (const [i, scn] of PIPELINE_SCENARIOS.entries()) {
     const direct = new Replay(PENTAGI_SCENARIOS[i], models, { ...RUN_DEFAULTS });
-    const piped = new Replay(scn, models, { ...RUN_DEFAULTS });
+    const piped = new Replay(scn, models, { ...RUN_DEFAULTS, logSeed: seed });
     const a = await direct.run(), b = await piped.run();
     const ea = [...direct.g.events.values()], eb = [...piped.g.events.values()];
     assert.equal(eb.length, ea.length, scn.id);
@@ -51,4 +51,12 @@ test("pipeline: a WAF-blocked burst is rebuilt as a blocked attempt with no data
   assert.equal(out.blocked, true);
   assert.equal(out.dbErrors, 0);
   assert.equal(out.dumped, undefined);
+});
+
+test("pipeline: different seeds write different lines; the same seed writes the same lines", () => {
+  const dir = PIPELINE_SCENARIOS[0].directory;
+  const ev = { ...PENTAGI_SCENARIOS[0].steps[1], t: 6 };
+  const a = renderRaw(ev, dir, { n: 1 }, seeded(5)), b = renderRaw(ev, dir, { n: 1 }, seeded(5)), c = renderRaw(ev, dir, { n: 1 }, seeded(6));
+  assert.deepEqual(a, b);
+  assert.notDeepEqual(a.web, c.web);
 });

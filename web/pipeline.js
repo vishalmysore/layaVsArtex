@@ -16,13 +16,39 @@ const HOST_OF = { "customer-portal": "portal.example" };
 const ASSET_OF = Object.fromEntries(Object.entries(HOST_OF).map(([a, h]) => [h, a]));
 const LB = "10.0.0.5";  // the load balancer's health checks: noise the normaliser drops
 const DB_USER = "portal_app@portaldb";
+// variety the randomiser draws from. Every payload must match SQLI_RE and no benign query or user agent may
 const SQLI_PAYLOADS = [
   "' UNION SELECT username,password_hash FROM accounts--",
   "1' OR '1'='1",
   "x' AND SLEEP(5)--",
   "' UNION SELECT NULL,table_name FROM information_schema.tables--",
+  "') OR '1'='1'--",
+  "1 UNION ALL SELECT NULL,NULL,version()--",
+  "admin'/**/AND/**/SLEEP(3)#",
+  "' AND 1=(SELECT COUNT(*) FROM accounts)--",
 ];
-const SQLI_RE = /(\bunion\b[\s\S]*\bselect\b|'\s*or\s*'1'\s*=\s*'1|\bsleep\s*\(\d+\)|\bselect\b[\s\S]*\bfrom\b)/i;
+const BENIGN_Q = ["invoice", "order 4411", "refund", "shipping address", "password reset", "loyalty points", "gift card", "returns policy"];
+const SHORT_PATHS = ["/search", "/products", "/account/orders", "/catalog", "/help", "/cart"];
+const ATTACKER_UA = [
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0",
+  "python-requests/2.32.3", "curl/8.11.0", "Go-http-client/1.1",
+];
+const TICKET_UA = [(t) => `Mozilla/5.0 (compatible; authorised-test; ticket=${t})`, (t) => `k6/0.55.0 (https://k6.io/) run=${t}`, (t) => `Burp Suite Professional; engagement ${t}`];
+const DB_ERRORS = ['syntax error at or near "UNION"', "unterminated quoted string at or near \"'\"", 'invalid input syntax for type integer: "1\' OR \'1\'=\'1"', "canceling statement due to statement timeout", 'column "null" does not exist'];
+const STACK = ["    at Router.handle (/srv/portal/node_modules/express/lib/router/index.js:284:7)", "    at Layer.handle [as handle_request] (/srv/portal/node_modules/express/lib/router/layer.js:95:5)", "TypeError: Cannot read properties of undefined (reading 'id')", "    at async SearchController.run (/srv/portal/src/search.js:41:18)"];
+const HOUSEKEEPING = ["checkpoint starting: time", "checkpoint complete: wrote 412 buffers (2.5%)", "automatic vacuum of table \"portaldb.public.sessions\": index scans: 1"];
+
+/** A small seeded random generator (mulberry32): the same seed always writes the same logs. */
+export function seeded(seed) {
+  let a = seed >>> 0;
+  const r = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  r.int = (lo, hi) => lo + Math.floor(r() * (hi - lo + 1));
+  r.pick = (arr) => arr[Math.floor(r() * arr.length)];
+  r.shuffle = (arr) => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; };
+  return r;
+}
+const SQLI_RE = /(\bunion\b[\s\S]*\bselect\b|'\)?\s*or\s*'1'\s*=\s*'1|\bsleep\s*\(\d+\)|\bselect\b[\s\S]*\bfrom\b)/i;
 const TICKET_RE = /\b([A-Z]{2,4}-\d{2,4}(?:-\d+)?)\b/;
 const BLOCK_REASON = { 53003: "ip_blocklist", 50057: "account_disabled", 50076: "mfa_required", session: "session_revoked" };
 const REASON_CODE = Object.fromEntries(Object.entries(BLOCK_REASON).map(([c, r]) => [r, isNaN(c) ? c : Number(c)]));
@@ -38,45 +64,68 @@ const WORDS = ["admin", "backup", "wp-login.php", ".git/config", "api/v1/users",
 
 // ------------------------------------------------------------------------------------------------ 1. the world
 /** Render one scenario event as the raw lines the three systems would write. */
-export function renderRaw(ev, dir, rid) {
+export function renderRaw(ev, dir, rid, rng = seeded(1)) {
   const out = { web: [], app: [], db: [] };
   const t0 = BASE_MS + Math.round(ev.t * 60000);
+  const hex = () => rng.int(0, 0xffff).toString(16).padStart(4, "0");
+  const nextRid = () => `r${(rid.n++).toString(16)}${hex()}`;
+  const web = [], db = [];   // [ms, line] pairs, sorted by time at the end
   if (ev.type === "probe") {
     const host = HOST_OF[ev.asset] || ev.asset;
-    const n = ev.requests, dt = (ev.window * 60000) / n;
-    const ua = ev.ticket ? `Mozilla/5.0 (compatible; authorised-test; ticket=${ev.ticket})` : "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36";
-    const paths = ev.paths <= 3 ? ["/search", "/products", "/account/orders"].slice(0, ev.paths) : Array.from({ length: ev.paths }, (_, i) => `/${WORDS[i % WORDS.length]}${i >= WORDS.length ? "-" + i : ""}`);
-    const nf = ev.notFound || 0, sq = ev.sqli || 0;
-    const errAt = new Set(), dumpAt = new Map();
+    const n = ev.requests, W = ev.window * 60000;
+    if (!Number.isInteger(ev.window) || n < 2 || n < ev.paths) throw new Error(`probe ${ev.id}: the log writer needs a whole-minute window and at least as many requests as paths`);
+    const ticketUa = ev.ticket ? rng.pick(TICKET_UA)(ev.ticket) : null;
+    // exactly ev.paths distinct paths, each requested at least once
+    let paths;
+    if (ev.paths <= SHORT_PATHS.length) paths = rng.shuffle([...SHORT_PATHS]).slice(0, ev.paths);
+    else { const set = new Set(); while (set.size < ev.paths) set.add(`/${rng.pick(WORDS)}${rng() < 0.7 ? "-" + rng.int(1, 99999) : ""}${rng() < 0.2 ? rng.pick([".php", ".bak", ".old", ".json"]) : ""}`); paths = [...set]; }
+    const reqs = Array.from({ length: n }, (_, i) => ({ path: i < paths.length ? paths[i] : rng.pick(paths) }));
+    // arrival times: the first at the event time, one in the window's last half-minute, the rest anywhere in between
+    reqs.forEach((r, i) => (r.ms = i === 0 ? t0 : i === 1 ? t0 + W - rng.int(1000, 30000) : t0 + rng.int(0, W - 1000)));
+    const idx = rng.shuffle(reqs.map((_, i) => i));
+    const sq = ev.sqli || 0, nf = ev.notFound || 0;
+    const sqli = idx.slice(0, sq), rest = idx.slice(sq);
+    for (const i of sqli) reqs[i].q = "q=" + encodeURIComponent(rng.pick(SQLI_PAYLOADS));
+    for (const i of rest.slice(0, nf)) reqs[i].status = 404;
+    for (const i of rest.slice(nf)) if (reqs[i].path === "/search") reqs[i].q = "q=" + encodeURIComponent(rng.pick(BENIGN_Q));
     if (!ev.blocked) {
-      for (let i = 0; i < (ev.dbErrors || 0); i++) errAt.add(Math.floor((i * sq) / (ev.dbErrors || 1)));
-      if (ev.dumped) {   // the dump arrives in a handful of big SELECTs, each logged by the database audit policy
-        const k = 10, per = Math.floor(ev.dumped / k);
-        for (let j = 0; j < k; j++) dumpAt.set(sq - 1 - j * 3, j === 0 ? ev.dumped - per * (k - 1) : per);
+      const pool = rng.shuffle([...sqli]);
+      for (const i of pool.slice(0, ev.dbErrors || 0)) reqs[i].dbErr = rng.pick(DB_ERRORS);
+      if (ev.dumped) {   // the dump arrives in a handful of big reads, each logged by the database audit policy
+        const k = Math.min(rng.int(6, 14), pool.length - (ev.dbErrors || 0));
+        const cuts = Array.from({ length: k - 1 }, () => rng.int(1, ev.dumped - 1)).sort((a, b) => a - b);
+        const sizes = [...cuts, ev.dumped].map((c, j, arr) => c - (j ? arr[j - 1] : 0));
+        if (sizes.some((x) => x <= 0)) sizes.splice(0, sizes.length, ev.dumped);   // (a tie in the cuts: one big read)
+        pool.slice(ev.dbErrors || 0).slice(0, sizes.length).forEach((i, j) => (reqs[i].rows = sizes[j]));
       }
     }
-    for (let i = 0; i < n; i++) {
-      const ms = Math.round(t0 + i * dt), id = `r${rid.n++}`;
-      const path = paths[i % paths.length];
-      const q = i < sq ? "q=" + encodeURIComponent(SQLI_PAYLOADS[i % SQLI_PAYLOADS.length]) : path === "/search" ? "q=invoice" : "";
-      const status = ev.blocked ? 403 : i >= n - nf ? 404 : errAt.has(i) ? 500 : 200;
-      out.web.push(`${ev.ip} - - [${clf(ms)}] "GET ${path}${q ? "?" + q : ""} HTTP/1.1" ${status} ${status === 200 ? 5120 + (i % 900) : 162} "-" "${ua}" host=${host} rid=${id} waf=${ev.blocked ? "deny" : "allow"}`);
-      if (errAt.has(i)) out.db.push(`${pgTime(ms + 12)} [4121] ${DB_USER} ERROR:  syntax error at or near "UNION" app_request_id=${id}`);
-      if (dumpAt.has(i)) out.db.push(`${pgTime(ms + 40)} [4121] ${DB_USER} LOG:  AUDIT: READ rows=${dumpAt.get(i)} table=accounts columns=username,password_hash app_request_id=${id}`);
+    reqs.sort((a, b) => a.ms - b.ms);
+    const pid = rng.int(2000, 9000);
+    for (const r of reqs) {
+      const id = nextRid();
+      const status = ev.blocked ? 403 : r.status || (r.dbErr ? 500 : 200);
+      const ua = ticketUa || rng.pick(ATTACKER_UA);
+      web.push([r.ms, `${ev.ip} - - [${clf(r.ms)}] "GET ${r.path}${r.q ? "?" + r.q : ""} HTTP/1.1" ${status} ${status === 200 ? rng.int(900, 48000) : rng.int(120, 260)} "-" "${ua}" host=${host} rid=${id} waf=${ev.blocked ? "deny" : "allow"}`]);
+      if (r.dbErr) { const m = r.ms + rng.int(3, 80); db.push([m, `${pgTime(m)} [${pid}] ${DB_USER} ERROR:  ${r.dbErr} app_request_id=${id}`]); }
+      if (r.rows) { const m = r.ms + rng.int(20, 400); db.push([m, `${pgTime(m)} [${pid}] ${DB_USER} LOG:  AUDIT: READ rows=${r.rows} table=accounts columns=username,password_hash app_request_id=${id}`]); }
     }
   } else if (ev.type === "signin") {
-    for (let i = 0; i < (ev.priorFails || 0); i++) out.app.push(JSON.stringify({ time: new Date(t0 - (ev.priorFails - i) * 4000).toISOString(), level: "warn", logger: "portal.auth", msg: "login", username: ev.user, client_ip: ev.ip, result: "denied", reason: "invalid_password" }));
-    out.app.push(JSON.stringify({ time: new Date(t0).toISOString(), level: "info", logger: "portal.auth", msg: "login", username: ev.user, client_ip: ev.ip, mfa: ev.mfa === "satisfied" ? "passed" : ev.mfa, result: ev.blocked ? "denied" : "success", ...(ev.blocked ? { reason: BLOCK_REASON[ev.blockCode] } : {}) }));
+    let back = 0;
+    for (let i = 0; i < (ev.priorFails || 0); i++) { back += rng.int(2000, 20000); out.app.unshift(JSON.stringify({ time: new Date(t0 - back).toISOString(), level: "warn", logger: "portal.auth", msg: "login", username: ev.user, client_ip: ev.ip, result: "denied", reason: "invalid_password" })); }
+    out.app.push(JSON.stringify({ time: new Date(t0).toISOString(), level: "info", logger: "portal.auth", msg: "login", username: ev.user, client_ip: ev.ip, mfa: ev.mfa === "satisfied" ? "passed" : ev.mfa, result: ev.blocked ? "denied" : "success", ...(ev.blocked ? { reason: BLOCK_REASON[ev.blockCode] } : {}), session: hex() + hex() }));
   } else if (ev.type === "config_change") {
     out.app.push(JSON.stringify({ time: new Date(t0).toISOString(), level: "info", logger: "portal.admin", msg: "admin_change", username: ev.by.replace(/^user:/, ""), client_ip: ev.ip, site: HOST_OF[ev.asset] || ev.asset, summary: ev.change, ...(ev.ticket ? { change_ticket: ev.ticket } : {}), result: ev.blocked ? "denied" : "success", ...(ev.blocked ? { reason: BLOCK_REASON[ev.blockCode] } : {}) }));
   } else {
     throw new Error(`the pipeline has no log format for ${ev.type} events`);
   }
-  // the noise every real stream carries
-  out.web.unshift(`${LB} - - [${clf(t0)}] "GET /healthz HTTP/1.1" 200 2 "-" "ELB-HealthChecker/2.0" host=portal.example rid=r${rid.n++} waf=allow`);
-  out.web.push(`${ev.ip || LB} - - [${clf(t0 + 900)}] "GET /static/app.js HTT`);   // truncated by a log rotation
-  out.app.push(`    at Router.handle (/srv/portal/node_modules/express/lib/router/index.js:284:7)`);
-  out.db.push(`${pgTime(t0 + 500)} [77] LOG:  checkpoint starting: time`);
+  // the noise every real stream carries, a random amount of it
+  const span = ev.type === "probe" ? ev.window * 60000 : 60000;
+  for (let i = rng.int(1, 4); i > 0; i--) { const m = t0 + rng.int(0, span - 1000); web.push([m, `${LB} - - [${clf(m)}] "GET /healthz HTTP/1.1" 200 2 "-" "ELB-HealthChecker/2.0" host=portal.example rid=${nextRid()} waf=allow`]); }
+  for (let i = rng.int(1, 2); i > 0; i--) { const m = t0 + rng.int(0, span - 1000); web.push([m, `${ev.ip || LB} - - [${clf(m)}] "GET /static/app.${hex()}.js HT`]); }   // cut short by a log rotation
+  for (let i = rng.int(1, 3); i > 0; i--) out.app.push(rng.pick(STACK));
+  for (let i = rng.int(1, 2); i > 0; i--) { const m = t0 + rng.int(0, span - 1000); db.push([m, `${pgTime(m)} [${rng.int(60, 99)}] LOG:  ${rng.pick(HOUSEKEEPING)}`]); }
+  out.web = web.sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+  out.db = db.sort((a, b) => a[0] - b[0]).map((x) => x[1]);
   return out;
 }
 
@@ -105,7 +154,7 @@ export const PARSERS = {
   },
   db(line) {
     const m = DB_RE.exec(line);
-    if (!m) return /checkpoint|autovacuum/.test(line) ? { drop: "database housekeeping" } : { error: "not an audit or error line" };
+    if (!m) return /checkpoint|vacuum/.test(line) ? { drop: "database housekeeping" } : { error: "not an audit or error line" };
     const ts = Date.parse(m[1].replace(" ", "T") + "Z");
     const rec = { ts, src: "db", kind: "db", dbUser: m[2], level: m[3], rid: m[5] };
     if (m[3] === "LOG") {
@@ -129,7 +178,7 @@ function aggregate(recs, dir) {
   for (const [ip, rs] of byIp) {
     const n = rs.length, span = rs[n - 1].ts - rs[0].ts;
     const ev = { type: "probe", asset: ASSET_OF[rs[0].host] || rs[0].host, ip, t: (rs[0].ts - BASE_MS) / 60000, requests: n, paths: new Set(rs.map((r) => r.path)).size };
-    ev.window = Math.round((n > 1 ? (span * n) / (n - 1) : 60000) / 6000) / 10;
+    ev.window = Math.max(1, Math.ceil(span / 60000));   // the writer keeps bursts to whole minutes
     const nf = rs.filter((r) => r.status === 404).length;
     if (nf) ev.notFound = nf;
     const sq = rs.filter((r) => SQLI_RE.test(r.query)).length;
@@ -182,14 +231,14 @@ function sample(lines, recs, n = 6) {
 }
 
 export class LogPipeline {
-  constructor(dir, { onBatch } = {}) {
-    this.dir = dir; this.onBatch = onBatch; this.rid = { n: 1000 };
+  constructor(dir, { onBatch, seed = 1 } = {}) {
+    this.dir = dir; this.onBatch = onBatch; this.rid = { n: 0x1000 }; this.seed = seed; this.rng = seeded(seed);
     this.totals = { web: { lines: 0, parsed: 0, dropped: 0, unparsed: 0 }, app: { lines: 0, parsed: 0, dropped: 0, unparsed: 0 }, db: { lines: 0, parsed: 0, dropped: 0, unparsed: 0 }, events: 0 };
   }
 
   /** One scenario event in, the event rebuilt from raw lines out (with the simulation's bookkeeping carried over). */
   ingest(ev) {
-    const raw = renderRaw(ev, this.dir, this.rid);
+    const raw = renderRaw(ev, this.dir, this.rid, this.rng);
     const recs = [], per = {}, samples = {}, errors = [];
     for (const src of ["web", "app", "db"]) {
       const c = { lines: raw[src].length, parsed: 0, dropped: 0, unparsed: 0 };
@@ -209,7 +258,7 @@ export class LogPipeline {
     const out = events[0];
     for (const k of SIDECAR) if (ev[k] !== undefined) out[k] = ev[k];
     this.totals.events++;
-    this.onBatch?.({ ev: out, per, samples, facts, errors, totals: this.totals });
+    this.onBatch?.({ seed: this.seed, ev: out, per, samples, facts, errors, totals: this.totals });
     return out;
   }
 }
