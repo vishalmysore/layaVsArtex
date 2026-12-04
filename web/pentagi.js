@@ -74,3 +74,7 @@ const pentestWeek = {
 };
 
 export const PENTAGI_SCENARIOS = [sqliToShell, pentestWeek];
+
+// The same two scenarios, fed through the log pipeline (pipeline.js): the defender only sees what the parsers rebuild
+// from raw web-server, application and database lines.
+export const PIPELINE_SCENARIOS = PENTAGI_SCENARIOS.map((s) => ({ ...s, id: s.id.replace(/^pa-/, "pl-"), pipeline: true }));

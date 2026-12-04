@@ -160,7 +160,7 @@ test("insurance questions use insurance wording; cloud questions are unchanged",
   assert.match(questionsFor("user", [], "insurance").verdict.criteria.DISABLE_ACCOUNT, /policyholder/);
   assert.doesNotMatch(questionsFor("user", []).verdict.criteria.DISABLE_ACCOUNT, /policyholder/);
   assert.equal(DOMAINS[0].scenarios, SCENARIOS);
-  assert.equal(ALL_SCENARIOS.length, 10);
+  assert.equal(ALL_SCENARIOS.length, 12);
 });
 
 // ---------------------------------------------------------------- HexStrike (edge gateway) and PentAGI (web app) tabs

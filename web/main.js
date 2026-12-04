@@ -147,6 +147,7 @@ function pulse(id) { const el = S.cy.$id(id); el.addClass("pulse"); setTimeout((
 // ------------------------------------------------------------------ panels
 function logRow(ev) {
   const src = { spray: "Entra sign-in logs", signin: "Entra sign-in logs", graph_burst: "Graph activity logs", github: "GitHub audit log", secret_alert: "GitHub secret scanning", sp_fail: "Entra SP sign-ins", sp_signin: "Entra SP sign-ins", kv_read: "Key Vault diagnostics", cred_add: "Entra audit log", role_assign: "Entra audit log", api_scrape: "Claims API gateway logs", data_export: ev.dest ? "Egress proxy logs" : "Data store audit logs", probe: ev.asset === "vpn-gateway" ? "Gateway access logs" : "Web server / WAF logs", session_reuse: "Gateway session logs", config_change: "Admin audit log" }[ev.type];
+  const piped = S.scn?.pipeline && { probe: ev.dbErrors !== undefined ? "Web / WAF ⨝ database (joined)" : "Web / WAF log (parsed)", signin: "Portal app log (parsed)", config_change: "Portal app log (parsed)" }[ev.type];
   const fmt = (n) => Number(n).toLocaleString("en-US");
   const txt = {
     spray: () => `${fmt(ev.fails)} failed sign-ins from ${ev.ip} against ${fmt(ev.accounts)} accounts in ${ev.window} min (peak ${fmt(ev.peak)}/min)`,
@@ -169,7 +170,7 @@ function logRow(ev) {
   const truth = ev.actor === ATTACKER ? (ev.blocked ? "res-blocked" : "res-ok") : "res-benign";
   const tr = document.createElement("tr");
   if (ev.blocked) tr.className = "blocked";
-  tr.innerHTML = `<td>${fmtT(ev.t)}</td><td>${esc(src)}</td><td><span class="refs">${ev.id}</span> ${esc(txt)}</td><td class="${truth}">${esc(res)}</td>`;
+  tr.innerHTML = `<td>${fmtT(ev.t)}</td><td>${esc(piped || src)}</td><td><span class="refs">${ev.id}</span> ${esc(txt)}</td><td class="${truth}">${esc(res)}</td>`;
   $("logTable").tBodies[0].prepend(tr);
 }
 
@@ -283,6 +284,37 @@ function reportSync() {
     <ul>${R.results.filter((r) => r.route === "analyst" && !r.analyst).map((r) => `<li><code>${esc(r.decision.target)}</code>: ${esc(r.decision.decision)} waiting for an analyst (${esc(r.decision.hold_reasons.join("; "))})</li>`).join("") || "<li>Nothing.</li>"}</ul>`;
 }
 
+
+// ------------------------------------------------------------------ live pipeline tab
+const SRC_NAME = { web: "web", app: "app", db: "database" };
+function pipeClear() {
+  for (const el of document.querySelectorAll("#pipe .raw, #pipe .pbody")) el.innerHTML = "";
+  for (const el of document.querySelectorAll("#pipe .cnt")) el.textContent = "";
+}
+function pipeRender(b) {
+  if (!S.scn?.pipeline) return;
+  const fmt = (n) => Number(n).toLocaleString("en-US");
+  for (const src of ["web", "app", "db"]) {
+    const box = document.querySelector(`#pipe .psrc[data-src="${src}"]`);
+    const per = b.per[src];
+    box.querySelector(".cnt").textContent = per.lines ? `+${fmt(per.lines)} line${per.lines === 1 ? "" : "s"} · ${fmt(b.totals[src].lines)} total` : `${fmt(b.totals[src].lines)} total`;
+    box.querySelector(".raw").innerHTML = b.samples[src].map(({ line, rec }) => {
+      const hot = rec && (rec.kind !== "http" || rec.status >= 400 || /select|union|sleep|' or/i.test(rec.query || ""));
+      const cls = rec ? (hot ? "hot" : "") : /healthz|checkpoint/.test(line) ? "drop" : "bad";
+      return `<div class="${cls}" title="${esc(line)}">${esc(line)}</div>`;
+    }).join("") || `<div class="drop">(nothing from this source in this step)</div>`;
+  }
+  const rows = ["web", "app", "db"].map((src) => { const t = b.totals[src]; return `<tr><td>${SRC_NAME[src]}</td><td>${fmt(t.lines)}</td><td>${fmt(t.parsed)}</td><td>${fmt(t.dropped)}</td><td class="${t.unparsed ? "unp" : ""}">${fmt(t.unparsed)}</td></tr>`; }).join("");
+  const recs = ["web", "app", "db"].map((src) => b.samples[src].map((x) => x.rec).filter(Boolean).reverse().find((r) => r.kind !== "http" || r.status >= 400 || /select|union/i.test(r.query || "")) || b.samples[src].map((x) => x.rec).filter(Boolean).pop()).filter(Boolean);
+  const show = (r) => JSON.stringify({ ...r, ts: new Date(r.ts).toISOString() });
+  $("pNorm").querySelector(".pbody").innerHTML = `<table><tr><th>source</th><th>lines</th><th>parsed</th><th>dropped</th><th>unparsed</th></tr>${rows}</table>` + recs.map((r) => `<pre>${esc(show(r))}</pre>`).join("");
+  $("pJoin").querySelector(".pbody").innerHTML = `<ul>${b.facts.map((f) => `<li class="${/⨝|exposes/.test(f) ? "key" : ""}">${esc(f)}</li>`).join("")}</ul>`;
+  const { actor, label, mitre, step, base, session, noReauth, retried, ...seen } = b.ev;
+  $("pOut").querySelector(".pbody").innerHTML = `<pre>${esc(JSON.stringify(seen, null, 1))}</pre>`;
+  $("pipeTotals").textContent = `${fmt(b.totals.web.lines + b.totals.app.lines + b.totals.db.lines)} raw lines → ${fmt(b.totals.events)} events`;
+  [...document.querySelectorAll("#pipe .psrc, #pipe .pstage")].forEach((el, i) => { el.classList.remove("pulse"); void el.offsetWidth; el.style.setProperty("--d", `${(i < 3 ? 0 : (i - 2) * 0.18).toFixed(2)}s`); el.classList.add("pulse"); });
+}
+
 // ------------------------------------------------------------------ replay
 function reset() {
   S.stop = true;
@@ -294,6 +326,7 @@ function reset() {
   $("plannerLog").innerHTML = "";
   $("report").innerHTML = `<p class="empty">The report is written from the decisions as they land.</p>`;
   $("detail").innerHTML = `<p class="empty">Click a decision card.</p>`;
+  pipeClear();
   $("atkBig").textContent = "–"; $("atkBig").className = "big"; $("atkSub").textContent = S.base[S.scn.id]?.privileged != null ? `Without a defender this agent ${S.scn.goalLabel ? "reaches its goal" : "is Global Admin"} at ${fmtT(S.base[S.scn.id].privileged)}.` : "";
   $("defBig").textContent = "–"; $("defSub").textContent = ""; $("who").innerHTML = ""; $("clockline").textContent = "T+0:00:00";
   S.replay = null; chainSync();
@@ -304,6 +337,7 @@ function newReplay() {
   S.stop = false;
   S.replay = new Replay(S.scn, MD.models(), {
     ...settings(),
+    onBatch: pipeRender,
     onTick: async (kind, x) => {
       if (kind === "event") { logRow(x); syncGraph(); for (const id of [x.ip && "ip:" + x.ip, x.user && "user:" + x.user, x.sp && "sp:" + x.sp, x.principal, x.by].filter(Boolean)) pulse(id); }
       if (kind === "decision") { feedAdd(x); syncGraph(); }
@@ -410,6 +444,7 @@ function validate() {
 // ------------------------------------------------------------------ domain tabs
 function renderDomain(id, pickFirst) {
   S.domain = DOMAIN[id];
+  $("pipe").hidden = id !== "pipeline";
   document.querySelectorAll(".dom").forEach((b) => b.classList.toggle("on", b.dataset.id === id));
   $("scenarios").innerHTML = S.domain.scenarios.map((s) => `<button class="scn" data-id="${s.id}"><b>${esc(s.title)}</b><span>${esc(s.blurb)}</span></button>`).join("");
   document.querySelectorAll(".scn").forEach((b) => (b.onclick = () => pickScenario(b.dataset.id)));

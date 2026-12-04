@@ -79,6 +79,21 @@
   </div>
 </section>
 
+<section class="card pipe" id="pipe" hidden>
+  <div class="cardhead"><h3>Live pipeline: raw logs → normaliser → join → incident graph</h3><span class="hint" id="pipeTotals">Press Play: each attack step is written as raw lines by three systems, and the defender only sees what the parsers rebuild.</span></div>
+  <div class="pgrid">
+    <div class="psrc" data-src="web"><div class="phead"><b>Web server / WAF</b><span class="fmt">combined access log</span><span class="cnt"></span></div><div class="raw"></div></div>
+    <div class="psrc" data-src="app"><div class="phead"><b>Portal application</b><span class="fmt">JSON lines</span><span class="cnt"></span></div><div class="raw"></div></div>
+    <div class="psrc" data-src="db"><div class="phead"><b>Database</b><span class="fmt">PostgreSQL audit log</span><span class="cnt"></span></div><div class="raw"></div></div>
+  </div>
+  <div class="pflow"><span>↓ one parser per format</span><span>↓ group by address · join on request id</span><span>↓ one event per group</span></div>
+  <div class="pgrid">
+    <div class="pstage" id="pNorm"><div class="phead"><b>1 · Normalise</b><span class="fmt">common field names; noise dropped</span></div><div class="pbody"></div></div>
+    <div class="pstage" id="pJoin"><div class="phead"><b>2 · Join and aggregate</b><span class="fmt">what no single log says</span></div><div class="pbody"></div></div>
+    <div class="pstage" id="pOut"><div class="phead"><b>3 · Event → graph → Laya</b><span class="fmt">the shape the loop already uses</span></div><div class="pbody"></div></div>
+  </div>
+</section>
+
 <section class="race" id="race">
   <div class="card clock attacker">
     <h4>Attacker</h4>

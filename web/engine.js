@@ -8,6 +8,7 @@ import { ACTIONS, CONTAIN_BEST, fingerprint, entityKind, entityName } from "./ca
 import { gatherEvidence } from "./evidence.js";
 import { triage, GATE_DEFAULTS } from "./triage.js";
 import { ATTACKER, BENIGN } from "./scenarios.js";
+import { LogPipeline } from "./pipeline.js";
 
 export const GOAL = "Contain any identity or address showing ARTEX-style behaviour, without disrupting legitimate work.";
 
@@ -56,6 +57,7 @@ export class Replay {
     this.applied = [];    // { t, decision, by, action, target }
     this.nEvent = 0; this.nIntent = 0; this.stepEvent = new Map();
     this.t = 0; this.busy = 0; this.done = false;
+    this.pipe = scn.pipeline ? new LogPipeline(scn.directory, { onBatch: this.o.onBatch }) : null;
     for (const s of scn.steps) if (s.at !== undefined) this.schedule(s, s.at);
   }
 
@@ -182,10 +184,12 @@ export class Replay {
   runStep(step, t) {
     let ip = step.ip;
     if (step.ipOf) { const src = step.ipOf.find((id) => this.stepState.get(id) === "ok"); ip = this.g.events.get(this.stepEvent.get(src))?.ip; }
-    const ev = { ...step, id: `e${++this.nEvent}`, step: step.id, t, ip };
+    let ev = { ...step, id: `e${++this.nEvent}`, step: step.id, t, ip };
     delete ev.at; delete ev.after; delete ev.onBlocked; delete ev.ipOf;
     const b = this.blockedBy(ev);
     if (b) { ev.blocked = true; ev.blockCode = b.code; }
+    // pipeline scenarios: the event is written out as raw log lines and the defender gets back what the parsers rebuilt
+    if (this.pipe) ev = this.pipe.ingest(ev);
     if (ev.type === "signin" && !ev.blocked) this.lastSignin.set(ev.user, t);
     this.stepState.set(step.id, ev.blocked ? "blocked" : "ok");
     this.stepEvent.set(step.id, ev.id);
